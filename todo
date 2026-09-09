@@ -40,9 +40,9 @@ main
 - [x] perms notif when not enabled
 - [x] landing page
 - [x] mode switch keybindings, get warning if not pickable
+- [x] source cleanup for public
 - [1/2] expanded model support
 - [] language picker
-- [] source cleanup (untrack todo, doe, .giverny, plans, minimodel, phil, webpage/aboutcopy, webpage build junk, root index.html)
 
 
 refactor
