@@ -1,0 +1,109 @@
+we use jj to manage git
+
+main
+- [x] send/enter keywords with hot mic loaded and released after 10s
+- [x] better logging for our mic thing
+- [x] better builds, watch mode
+- [x] cleaner magic numbers
+- [x] research other offerings like whispr flow and super whisper (talon is interesting)
+- [x] branch or fork? (LOC analysis=very small codebase built on WhisperKit) 
+- [x] better mic keybind? (can we take over F5, the native keyboard mic button?)
+- [x] change name And you're lame.to otis
+- [x] spotlight-launchable .app (needs one-time signing cert so perms stick)
+- [x] switch between command/shell, normal/literal, verbatim/raw modes
+- [x] stop command/escape sequence
+- [x] pick microphone input
+- [x] ui selector better
+- [x] mlx-audio-swift backend
+- [x] model picker (cohere transcribe) (xet dl)
+- [x] launch at login button
+- [x] apple-esque UI
+- [x] improve overlay pill design
+- [x] mode switch button (sends current audio to be transcribed and injected)
+- [x] build script how to reinstall swift package or daemon easily?
+- [x] system default is the only mic that works?
+- [x] regex special character command words
+- [x] custom keybind setter
+- [x] otis logo, change what the menubar icon looks like per mode
+- [x] take a look at bad tests
+- [x] how to distribute phase 1 (zip)
+- [x] dmg install
+- [x] CD (auto release local dmg to auto update cask file)
+- [x] brew distribution via tap
+- [x] repo host (heavyetl/otis, heavyetl/otis-releases)
+- [x] onboarding window
+- [x] licensing
+- [x] regex up to full spec
+- [x] settings window
+- [x] startup time 'half bounce'
+- [x] how to do updates
+- [x] perms notif when not enabled
+- [x] landing page
+- [x] mode switch keybindings, get warning if not pickable
+- [1/2] expanded model support
+- [] language picker
+- [] source cleanup (untrack todo, doe, .giverny, plans, minimodel, phil, webpage/aboutcopy, webpage build junk, root index.html)
+
+
+refactor
+input (trigger) -> process (audio -> text) -> output (injection at cursor)
+- [x] remove locks except for audio capture
+- [x] improve AudioCapture pipeline
+- [x] injection and transcription -> queues
+- [x] MenuBarController (NSMenu) is a total mess with poor structure
+- [x] how to handle state comms? too many closures -> delegation protocol
+- [x] general cleanup (docs, scripts, unused src, comments)
+- [x] style lint
+- [x] tuning -> proper name for static constants
+- [x] rename several components and split up lines
+- [x] monitor invariance in Mic/AudioDevices
+- [x] closures seem to be more modern than the delegation pattern
+- [x] simplify css for webpage
+- [x] make sure mic plug in and unplug are clean
+- [x] not flushing in toggle mode on silence sometimes, keeps it inside the buf
+- [x] small visual issue in menubar double "downloading x model"
+- [x] visible feedback when injection is blocked (secure input) or fails
+
+
+doe refactor
+- [x] redesign pill to menubar notch
+- [] when its time, really its the mic capture pipeline
+
+
+bugs
+- [x] pill overlay disappears after sleep/wake/unlock/display cahnge
+- [x] review the bad bug fix attempt that made everything slower (yxqnonk/kmuyqor)
+- [x] mic keybding selection
+- [x] menubar flashes when picking a model
+- [x] slow initial transcription 
+- [x] click while pill is active
+- [x] checkmark for modes doesnt update
+- [x] if model store deleted they dont redownload?
+
+
+command mode (intersting problem to solve)
+- [] tuned llm cleanup that adapts to user
+
+
+qol
+- [x] return after inject is a fixed 60ms delay, no readiness check; secure input only logged
+- [x] toggle on with hotkey tap, while long press is record and release
+
+
+parked
+- [] ~~slow menu bar open?~~
+- [] ~~having two of the daemon process up (non issue maybe?)~~
+- [] ~~send on release mode?~~ nah, just not worth it imo
+- [] ~~fix airpod mic off stutter and audio levels changing in airpod recording mode~~ bluetooth protocol limitation; hands free profile profile mandates low-quality audio and auto gain when mic is active. 
+- [] ~~recover lost transcription, history~~ not meaningful feature (no kb hist)
+    - transcript drop down
+    - copy last recording
+    - copy entire transcript (how to limit?)
+
+
+
+parked
+- [] ~~sloppa docs label~~ stays until docs arent sloppa
+- [] ~~version scheme~~ numbers change when i feel like it
+- [] ~~sparkle deltas, beta channel, rollback script~~ not v1
+

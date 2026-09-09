@@ -1,0 +1,165 @@
+<main id="view-docs" class="page-view route-page docs-page" data-route-view="docs" hidden>
+  <h1>Docs</h1>
+  <small>sloppa docs work in progress</small>
+  <p>Otis is a menu bar app. It changes your speech into text. All processing happens on your Mac.</p>
+
+  <section>
+    <h2>Download and install</h2>
+    <p>Otis needs a Mac with Apple silicon (M1 or later) and macOS 14 or later.</p>
+    <ol>
+      <li>Download the DMG, or run&nbsp;<code> brew install --cask heavyetl/tap/otis</code>.</li>
+      <li>Open the DMG. Move Otis to the Applications folder.</li>
+      <li>Open Otis. The Otis icon shows in the menu bar.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>First launch</h2>
+    <p>At first launch, Otis shows a setup window. The window has these steps: Microphone, Accessibility, Dictation key, Model.</p>
+    <h3>Permissions</h3>
+    <p>Otis needs two permissions.</p>
+    <ul>
+      <li><strong>Microphone.</strong> Click <strong>Allow Microphone</strong>. Then click <strong>Allow</strong> in the macOS dialog. Otis uses the microphone to hear your voice.</li>
+      <li><strong>Accessibility.</strong> Drag the Otis card into the Accessibility list in System Settings. Or click <strong>Open System Settings</strong> and add Otis to the list. Otis uses this permission to see the dictation key and to type text.</li>
+    </ul>
+    <p>Otis does not send your audio or text to the internet.</p>
+    <h3>Choose a model</h3>
+    <p>An automatic speech recognition (ASR) model is the software that changes speech into text. Otis recommends a model for the memory of your Mac.</p>
+    <table class="spec-table">
+      <thead>
+        <tr><th scope="col">Model</th><th scope="col">Parameters</th><th scope="col">Download</th><th scope="col">Languages</th></tr>
+      </thead>
+      <tbody>
+        <tr><th scope="row">Whisper Base (English)</th><td>74M</td><td>150 MB</td><td>English</td></tr>
+        <tr><th scope="row">Parakeet TDT 0.6B v3</th><td>600M</td><td>1.3 GB</td><td>25</td></tr>
+        <tr><th scope="row">Cohere Transcribe (8-bit)</th><td>2B</td><td>2.4 GB</td><td>English</td></tr>
+      </tbody>
+    </table>
+    <p>Recommendation by memory: less than 16 GB, Whisper Base. 16 GB to 31 GB, Parakeet. 32 GB or more, Cohere Transcribe 8-bit.</p>
+    <p>Click <strong>Show all</strong> to see more models. Otis downloads the model one time. You can change the model later in Settings.</p>
+  </section>
+
+  <section>
+    <h2>Your first dictation</h2>
+    <ol>
+      <li>Otis sends text to the currently focused caret, wherever it is. You can even follow the data as it moves to it in select apps, works in all native ones.</li>
+      <li>Press and hold the dictation key. The default key is F5 (the microphone key).</li>
+      <li>Speak.</li>
+      <li>Release the key. Otis types the text at the cursor.</li>
+    </ol>
+  </section>
+
+  <section>
+    <h2>Recording keys</h2>
+    <p>There are two ways to record.</p>
+    <ul>
+      <li><strong>Hold.</strong> Press and hold the dictation key. Release the key to stop. Otis types the text.</li>
+      <li><strong>Toggle.</strong> Tap the dictation key. Otis records until you tap the key again. Otis types the text after each pause in your speech.</li>
+    </ul>
+    <p>You can use these dictation keys: Fn (Globe), F5 (Mic), or a key of your choice. Change the key in <strong>Settings › Shortcuts</strong>.</p>
+    <p>If you use the Fn key, make these changes in System Settings:</p>
+    <ul>
+      <li><strong>Keyboard › Press Globe key to</strong>: set to <strong>Do Nothing</strong>.</li>
+      <li><strong>Keyboard › Dictation › Shortcut</strong>: set to <strong>Off</strong>.</li>
+    </ul>
+    <p>If you use the F5 key, set <strong>Keyboard › Dictation › Shortcut</strong> to <strong>Off</strong>.</p>
+  </section>
+
+  <section>
+    <h2>Dictation modes</h2>
+    <p>The mode controls how Otis changes your words into text. To change the mode, click the Otis icon in the menu bar and select a mode. Or hold the dictation key and press the mode key. The default mode key is <kbd>5</kbd>.</p>
+    <h3>Command</h3>
+    <p>Use this mode in a terminal. Otis changes symbol words into symbols. Otis changes number words into digits. Otis joins spelled letters into one word. Otis makes the first letter lowercase and removes the period at the end.</p>
+    <p>Example: say <em>L S dash L A pipe grep dot swift</em>. Otis types <code>ls -la | grep .swift</code>.</p>
+    <h3>Dictation</h3>
+    <p>Use this mode for normal text. Otis types your words as spoken. Otis obeys the Submit and Cancel commands only. Otis does not change symbol words.</p>
+    <h3>Verbatim</h3>
+    <p>Otis types the text exactly as the model heard it. No commands are active.</p>
+  </section>
+
+  <section>
+    <h2>Voice commands</h2>
+    <p>Commands work in Command mode and Dictation mode. Symbols and numbers work in Command mode only.</p>
+    <h3>Submit</h3>
+    <p>Say <em>send</em>, <em>submit</em>, or <em>enter</em> as the last word. Otis removes the word and presses Return.</p>
+    <h3>Cancel</h3>
+    <p>Say only <em>stop</em>, <em>escape</em>, or <em>cancel</em>. Otis presses Escape. Otis does not type text.</p>
+    <h3>Symbols</h3>
+    <p>Say the name of a symbol. Otis types the symbol.</p>
+    <table class="spec-table">
+      <tbody>
+        <tr><th scope="row">dot, period</th><td><code>.</code></td></tr>
+        <tr><th scope="row">comma</th><td><code>,</code></td></tr>
+        <tr><th scope="row">colon</th><td><code>:</code></td></tr>
+        <tr><th scope="row">semicolon</th><td><code>;</code></td></tr>
+        <tr><th scope="row">question mark</th><td><code>?</code></td></tr>
+        <tr><th scope="row">bang</th><td><code>!</code></td></tr>
+        <tr><th scope="row">quote</th><td><code>"</code></td></tr>
+        <tr><th scope="row">single quote, apostrophe</th><td><code>'</code></td></tr>
+        <tr><th scope="row">backtick</th><td><code>`</code></td></tr>
+        <tr><th scope="row">open paren, close paren</th><td><code>(</code> <code>)</code></td></tr>
+        <tr><th scope="row">open bracket, close bracket</th><td><code>[</code> <code>]</code></td></tr>
+        <tr><th scope="row">open brace, close brace</th><td><code>{</code> <code>}</code></td></tr>
+        <tr><th scope="row">slash</th><td><code>/</code></td></tr>
+        <tr><th scope="row">backslash</th><td><code>\</code></td></tr>
+        <tr><th scope="row">pipe</th><td><code>|</code></td></tr>
+        <tr><th scope="row">double pipe, logical or</th><td><code>||</code></td></tr>
+        <tr><th scope="row">ampersand</th><td><code>&amp;</code></td></tr>
+        <tr><th scope="row">double ampersand, logical and</th><td><code>&amp;&amp;</code></td></tr>
+        <tr><th scope="row">equals</th><td><code>=</code></td></tr>
+        <tr><th scope="row">double equals</th><td><code>==</code></td></tr>
+        <tr><th scope="row">not equals</th><td><code>!=</code></td></tr>
+        <tr><th scope="row">plus</th><td><code>+</code></td></tr>
+        <tr><th scope="row">dash, minus, hyphen</th><td><code>-</code></td></tr>
+        <tr><th scope="row">dash dash, double dash</th><td><code>--</code></td></tr>
+        <tr><th scope="row">underscore</th><td><code>_</code></td></tr>
+        <tr><th scope="row">less than, redirect in</th><td><code>&lt;</code></td></tr>
+        <tr><th scope="row">greater than, redirect out</th><td><code>&gt;</code></td></tr>
+        <tr><th scope="row">append redirect</th><td><code>&gt;&gt;</code></td></tr>
+        <tr><th scope="row">hash, pound sign</th><td><code>#</code></td></tr>
+        <tr><th scope="row">dollar</th><td><code>$</code></td></tr>
+        <tr><th scope="row">percent</th><td><code>%</code></td></tr>
+        <tr><th scope="row">caret</th><td><code>^</code></td></tr>
+        <tr><th scope="row">asterisk, star</th><td><code>*</code></td></tr>
+        <tr><th scope="row">tilde</th><td><code>~</code></td></tr>
+        <tr><th scope="row">at</th><td><code>@</code></td></tr>
+        <tr><th scope="row">space</th><td>one space</td></tr>
+      </tbody>
+    </table>
+    <h3>Numbers</h3>
+    <p>Say number words from <em>zero</em> to <em>nine</em>. Otis types digits. Example: say <em>one two three</em>. Otis types <code>123</code>.</p>
+    <h3>Spelled words</h3>
+    <p>Say two or more single letters. Otis joins the letters into one word. Example: say <em>L S</em>. Otis types <code>ls</code>.</p>
+  </section>
+
+  <section>
+    <h2>Settings</h2>
+    <p>Click the Otis icon in the menu bar. Select <strong>Settings</strong>.</p>
+    <h3>Microphone</h3>
+    <p>Select an input device from the list. Or select the system default. The menu bar also has this list.</p>
+    <h3>Model</h3>
+    <p>Select a model from the list. The list shows the download size and the status of each model. Otis downloads a new model one time. The menu bar icon shows the download progress.</p>
+    <h3>Shortcuts</h3>
+    <p>Set the dictation key and the mode key. Select a preset or click <strong>Set your own</strong> and press a key.</p>
+    <h3>Open at login</h3>
+    <p>Turn on <strong>Open at login</strong>. Otis starts when you log in to your Mac.</p>
+    <h3>Updates</h3>
+    <p>Select <strong>Check for Updates</strong> to get the latest version.</p>
+  </section>
+
+  <section>
+    <h2>Troubleshooting</h2>
+    <h3>Otis cannot hear or type</h3>
+    <p>Click the Otis icon. If the menu shows <strong>Permissions needed</strong>, click <strong>Setup</strong>. Follow the steps to give the missing permission.</p>
+    <p>If you installed a new version, the old Accessibility entry can stop working. Open <strong>System Settings › Privacy &amp; Security › Accessibility</strong>. Remove Otis from the list. Then add Otis again.</p>
+    <p>Otis cannot type when another app has secure input on. Password fields, <code>sudo</code>, and the iTerm Secure Keyboard Entry option turn secure input on. Otis makes a beep sound. Turn secure input off, then try again.</p>
+    <h3>The recording key does not work</h3>
+    <p>Make sure Otis has the Accessibility permission.</p>
+    <p>If you use the Fn key, set <strong>Keyboard › Press Globe key to</strong> to <strong>Do Nothing</strong>. If you use the Fn key or the F5 key, set <strong>Keyboard › Dictation › Shortcut</strong> to <strong>Off</strong>.</p>
+    <p>If another app uses the same key, set a different key in <strong>Settings › Shortcuts</strong>.</p>
+    <h3>The wrong microphone is active</h3>
+    <p>Click the Otis icon. Select the correct input device from the microphone list.</p>
+    <h3>A model does not load</h3>
+    <p>The menu shows <strong>Couldn't load</strong> and the name of the model. Otis continues with the last model. Check your internet connection. Then select the model again.</p>
+  </section>
+</main>

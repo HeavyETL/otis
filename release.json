@@ -1,0 +1,9 @@
+{
+  "version": "0.0.0",
+  "build": 16,
+  "sparkle": {
+    "feedURL": "https://github.com/HeavyETL/otis-releases/releases/latest/download/appcast.xml",
+    "publicEDKey": "RP2jq4TbmDrSXzuX1dTmtI+b4e57cmCP8O3jaRhW/EU=",
+    "keychainAccount": "dev.szup.otis"
+  }
+}

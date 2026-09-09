@@ -1,0 +1,28 @@
+pack:
+  runtime:
+    enabled: false
+  metadata:
+    title: "Otis"
+    description: "On-device dictation for Apple silicon Macs."
+  favicon:
+    - ../assets/appicon.svg
+  css:
+    - ./styles/base.css
+    - ./styles/fonts.css
+    - ./styles/minimal.css
+  html:
+    - ./content/icons.html
+    - ./content/header.html
+    - ./content/home-open.html
+    - ./content/hero.html
+    - ./content/demo.html
+    - ./content/features.html
+    - ./content/specs.html
+    - ./content/home-close.html
+    - ./content/about.html
+    - ./content/docs.html
+    - ./content/footer.html
+  scripts:
+    - ./scripts/demo.js
+    - ./scripts/router.js
+    - ./scripts/brand.js
