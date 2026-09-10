@@ -241,7 +241,7 @@ button:focus-visible {
 #view-about code {
   color: color-mix(in srgb, var(--color-muted), var(--color-accent) 44%);
   font-family: var(--font-mono);
-  font-size: 1.08em;
+  font-size: 0.9em;
 }
 
 /* --- Docs --- */
@@ -828,7 +828,7 @@ button:focus-visible {
 .feature code {
   color: color-mix(in srgb, var(--color-muted), var(--color-accent) 44%);
   font-family: var(--font-mono);
-  font-size: 1.08em;
+  font-size: 0.9em;
 }
 
 /* --- Specs --- */
@@ -944,12 +944,23 @@ button:focus-visible {
 
 #site-footer a {
   color: var(--color-muted);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 0.2em;
+  transition:
+    color var(--transition),
+    text-decoration-color var(--transition);
 }
 
 
 @media (hover: hover) and (pointer: fine) {
   a:hover {
     color: var(--color-accent);
+  }
+
+  #site-footer a:hover {
+    color: var(--color-accent);
+    text-decoration-color: currentColor;
   }
 
 

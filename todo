@@ -91,7 +91,9 @@ qol
 
 
 parked
-- [] ~~slow menu bar open?~~
+- [] ~~sloppa docs label~~ stays until docs arent sloppa
+- [] ~~version scheme~~ numbers change when i feel like it
+- [] ~~sparkle deltas, beta channel, rollback script~~ not v1
 - [] ~~having two of the daemon process up (non issue maybe?)~~
 - [] ~~send on release mode?~~ nah, just not worth it imo
 - [] ~~fix airpod mic off stutter and audio levels changing in airpod recording mode~~ bluetooth protocol limitation; hands free profile profile mandates low-quality audio and auto gain when mic is active. 
@@ -99,11 +101,4 @@ parked
     - transcript drop down
     - copy last recording
     - copy entire transcript (how to limit?)
-
-
-
-parked
-- [] ~~sloppa docs label~~ stays until docs arent sloppa
-- [] ~~version scheme~~ numbers change when i feel like it
-- [] ~~sparkle deltas, beta channel, rollback script~~ not v1
 
