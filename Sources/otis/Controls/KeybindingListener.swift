@@ -15,18 +15,32 @@ final class KeybindingListener {
 
         let special: Special?
         let keycode: Int64?
+        let mouseButton: Int64?
         let label: String
 
         init(special: Special, label: String? = nil) {
             self.special = special
             self.keycode = nil
+            self.mouseButton = nil
             self.label = label ?? (special == .fn ? "Fn (Globe)" : "Shift")
         }
 
         init(keycode: Int64, label: String) {
             self.special = nil
             self.keycode = keycode
+            self.mouseButton = nil
             self.label = label
+        }
+
+        // Buttons 0 and 1 are refused by capture: binding them would
+        // swallow primary/secondary clicks system-wide.
+        init(mouseButton: Int64) {
+            self.special = nil
+            self.keycode = nil
+            self.mouseButton = mouseButton
+            self.label = mouseButton == 2
+                ? "Middle Mouse Button"
+                : "Mouse Button \(mouseButton + 1)"
         }
 
         static let fn = KeyBinding(special: .fn)
@@ -40,6 +54,7 @@ final class KeybindingListener {
         }
         func hasSamePhysicalKey(as other: KeyBinding) -> Bool {
             special == other.special && keycode == other.keycode
+                && mouseButton == other.mouseButton
         }
 
         static func keyName(for event: NSEvent) -> String {
@@ -125,6 +140,8 @@ final class KeybindingListener {
             (1 << CGEventType.flagsChanged.rawValue)
             | (1 << CGEventType.keyDown.rawValue)
             | (1 << CGEventType.keyUp.rawValue)
+            | (1 << CGEventType.otherMouseDown.rawValue)
+            | (1 << CGEventType.otherMouseUp.rawValue)
         let userInfo = Unmanaged.passUnretained(self).toOpaque()
 
         // .defaultTap (not .listenOnly): needed to swallow the mic key.
@@ -174,10 +191,23 @@ final class KeybindingListener {
             handle(type: type, event: event)
             return false
         }
+        if type == .otherMouseDown || type == .otherMouseUp {
+            return routeMouseEvent(
+                type: type,
+                button: event.getIntegerValueField(.mouseEventButtonNumber)
+            )
+        }
         return routeKeyEvent(
             type: type,
             keycode: event.getIntegerValueField(.keyboardEventKeycode)
         )
+    }
+
+    @discardableResult
+    func routeMouseEvent(type: CGEventType, button: Int64) -> Bool {
+        guard source.mouseButton == button else { return false }
+        handleDictationKey(pressed: type == .otherMouseDown)
+        return true
     }
 
     @discardableResult

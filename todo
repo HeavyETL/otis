@@ -41,6 +41,7 @@ main
 - [x] landing page
 - [x] mode switch keybindings, get warning if not pickable
 - [x] source cleanup for public
+- [x] mouse button mode
 - [1/2] expanded model support
 - [] language picker
 
@@ -68,6 +69,7 @@ input (trigger) -> process (audio -> text) -> output (injection at cursor)
 doe refactor
 - [x] redesign pill to menubar notch
 - [] when its time, really its the mic capture pipeline
+- [] custom cohere transcribe kernels
 
 
 bugs
@@ -79,6 +81,7 @@ bugs
 - [x] click while pill is active
 - [x] checkmark for modes doesnt update
 - [x] if model store deleted they dont redownload?
+- [] connected airpods during toggle mode on made the app hang and unclickable in menu bar
 
 
 command mode (intersting problem to solve)

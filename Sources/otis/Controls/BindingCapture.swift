@@ -24,16 +24,27 @@ final class BindingCapture {
         cancel()
         let alert = NSAlert()
         alert.messageText = target == .hotkey
-            ? "Press a recording key"
+            ? "Press a recording key or mouse button"
             : "Press a mode switch key"
         alert.informativeText = "Press Escape to cancel."
         alert.addButton(withTitle: "Cancel")
         self.alert = alert
         self.activeTarget = target
         monitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.keyDown, .flagsChanged]
+            matching: target == .hotkey
+                ? [.keyDown, .flagsChanged, .otherMouseDown]
+                : [.keyDown, .flagsChanged]
         ) { [weak self] event in
             guard let self else { return event }
+            if event.type == .otherMouseDown {
+                self.finish(
+                    .init(mouseButton: Int64(event.buttonNumber)),
+                    conflict: conflict,
+                    alert: alert,
+                    onCaptured: onCaptured
+                )
+                return nil
+            }
             if event.keyCode == 53 {
                 self.cancel()
                 return nil
@@ -52,18 +63,16 @@ final class BindingCapture {
                 alert.informativeText = "\(key) can't be used here."
                 return event
             }
-            let binding = KeybindingListener.KeyBinding(
-                keycode: Int64(event.keyCode),
-                label: KeybindingListener.KeyBinding
-                    .keyName(for: event)
+            self.finish(
+                KeybindingListener.KeyBinding(
+                    keycode: Int64(event.keyCode),
+                    label: KeybindingListener.KeyBinding
+                        .keyName(for: event)
+                ),
+                conflict: conflict,
+                alert: alert,
+                onCaptured: onCaptured
             )
-            if binding.hasSamePhysicalKey(as: conflict) {
-                alert.informativeText =
-                    "That key is already in use."
-                return nil
-            }
-            self.cancel()
-            onCaptured(binding)
             return nil
         }
         alert.beginSheetModal(
@@ -72,6 +81,20 @@ final class BindingCapture {
             guard self?.alert === alert else { return }
             self?.clearState()
         }
+    }
+
+    private func finish(
+        _ binding: KeybindingListener.KeyBinding,
+        conflict: KeybindingListener.KeyBinding,
+        alert: NSAlert,
+        onCaptured: (KeybindingListener.KeyBinding) -> Void
+    ) {
+        if binding.hasSamePhysicalKey(as: conflict) {
+            alert.informativeText = "That key is already in use."
+            return
+        }
+        cancel()
+        onCaptured(binding)
     }
 
     func cancel() {

@@ -64,6 +64,48 @@ final class KeybindingListenerTests: XCTestCase {
         }
     }
 
+    func testMouseSourceSwallowsOnlyItsButtonAndAllowsModeSwitch() {
+        let listener = KeybindingListener(
+            source: .init(mouseButton: 2),
+            modeSwitch: .key23
+        )
+        var events: [String] = []
+        listener.onEvent = {
+            switch $0 {
+            case .pressed: events.append("pressed")
+            case .released: events.append("released")
+            case .modeSwitch: events.append("modeSwitch")
+            }
+        }
+
+        XCTAssertFalse(
+            listener.routeMouseEvent(type: .otherMouseDown, button: 3)
+        )
+        XCTAssertTrue(
+            listener.routeMouseEvent(type: .otherMouseDown, button: 2)
+        )
+        XCTAssertTrue(listener.routeKeyEvent(type: .keyDown, keycode: 23))
+        XCTAssertTrue(listener.routeKeyEvent(type: .keyUp, keycode: 23))
+        XCTAssertTrue(
+            listener.routeMouseEvent(type: .otherMouseUp, button: 2)
+        )
+        XCTAssertFalse(listener.routeKeyEvent(type: .keyDown, keycode: 2))
+
+        XCTAssertEqual(events, ["pressed", "modeSwitch", "released"])
+    }
+
+    func testKeyBindingsSavedBeforeMouseSupportStillDecode() throws {
+        let legacy = Data(#"{"keycode":23,"label":"5"}"#.utf8)
+        let decoded = try JSONDecoder().decode(
+            KeybindingListener.KeyBinding.self,
+            from: legacy
+        )
+        XCTAssertTrue(decoded.hasSamePhysicalKey(as: .key23))
+        XCTAssertFalse(
+            decoded.hasSamePhysicalKey(as: .init(mouseButton: 23))
+        )
+    }
+
     func testGestureStateHeldLossSuppressesMatchingRelease() {
         var state = DictationGestureState()
         let start = Date(timeIntervalSince1970: 10)

@@ -25,9 +25,10 @@ prompts use the name **Otis Staging**.
 - **Switch mode:** hold the recording key and press the mode-switch key
   (default `5`) to cycle Verbatim, Dictation, and Command.
 
-The default recording key is the microphone key. Choose Fn (Globe) or a
-custom key in **Settings → Shortcuts**. Recording and mode switching must
-use different keys.
+The default recording key is the microphone key. Choose Fn (Globe), a
+custom key, or a middle/side mouse button in **Settings → Shortcuts**. A
+mouse button used for recording no longer performs its normal click.
+Recording and mode switching must use different keys.
 
 **Settings → General** controls the dictation mode, microphone, and launch
 at login. Modes are:
