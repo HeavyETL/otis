@@ -541,6 +541,16 @@ final class DictationController {
                     for boundary in boundaries {
                         self.handleSilenceSegment(through: boundary)
                     }
+                    if await detector.isIdle,
+                       !Task.isCancelled,
+                       self.gesture.toggleActive,
+                       self.detectionGeneration == detectionGeneration {
+                        FileHandle.standardError.write(
+                            Data("◉ toggle idle timeout\n".utf8)
+                        )
+                        self.stopToggleMode()
+                        return
+                    }
                 } catch {
                     guard !Task.isCancelled,
                           self.gesture.toggleActive,

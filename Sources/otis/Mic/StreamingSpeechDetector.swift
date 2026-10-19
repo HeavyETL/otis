@@ -18,6 +18,8 @@ actor StreamingSpeechDetector {
         pending.reserveCapacity(Self.frameSize)
     }
 
+    var isIdle: Bool { segmenter.isIdle }
+
     func process(
         _ audio: DetectionAudio,
         generation: Int
@@ -32,7 +34,7 @@ actor StreamingSpeechDetector {
         }
         guard !audio.samples.isEmpty else { return [] }
 
-        return try Stream.withNewDefaultStream(device: .cpu) {
+        return try Device.withDefaultDevice(.cpu) {
             let model: SileroVAD
             if let loadedModel = self.model {
                 model = loadedModel

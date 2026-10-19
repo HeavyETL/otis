@@ -81,7 +81,8 @@ bugs
 - [x] click while pill is active
 - [x] checkmark for modes doesnt update
 - [x] if model store deleted they dont redownload?
-- [] connected airpods during toggle mode on made the app hang and unclickable in menu bar
+- [x] connected airpods during toggle mode on made the app hang and unclickable in menu bar (not reproduced after thread leak fix)
+- [x] disconnect airpod and daemon crashes and closes (MLX stream thread leak in toggle VAD)
 
 
 command mode (intersting problem to solve)

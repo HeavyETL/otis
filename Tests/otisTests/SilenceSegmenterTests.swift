@@ -192,6 +192,30 @@ final class SilenceSegmenterTests: XCTestCase {
         )
     }
 
+    func testIdleAfterTimeoutWithoutSpeech() {
+        var segmenter = SilenceSegmenter(silenceDuration: 0.5, idleTimeout: 1)
+
+        XCTAssertFalse(segmenter.isIdle)
+        _ = observe(0, frames: 1...32, segmenter: &segmenter)
+        XCTAssertFalse(segmenter.isIdle)
+        _ = observe(0, frames: 33...33, segmenter: &segmenter)
+        XCTAssertTrue(segmenter.isIdle)
+
+        segmenter.reset()
+        XCTAssertFalse(segmenter.isIdle)
+    }
+
+    func testSpeechRestartsIdleTimeout() {
+        var segmenter = SilenceSegmenter(silenceDuration: 0.5, idleTimeout: 1)
+
+        _ = observe(0, frames: 1...19, segmenter: &segmenter)
+        _ = observe(0.8, frames: 20...20, segmenter: &segmenter)
+        _ = observe(0, frames: 21...51, segmenter: &segmenter)
+        XCTAssertFalse(segmenter.isIdle)
+        _ = observe(0, frames: 52...52, segmenter: &segmenter)
+        XCTAssertTrue(segmenter.isIdle)
+    }
+
     private func observe(
         _ probability: Float,
         frames: ClosedRange<Int>,
