@@ -53,7 +53,7 @@ final class OverlayModelTests: XCTestCase {
         model.resetForRecovery()
 
         XCTAssertEqual(model.state, .hidden)
-        XCTAssertEqual(model.mode, .command)
+        XCTAssertEqual(model.mode, .dictation)
         XCTAssertFalse(model.isToggle)
         XCTAssertFalse(model.faded)
         XCTAssertEqual(model.position, .zero)
@@ -64,17 +64,123 @@ final class OverlayModelTests: XCTestCase {
     }
 
     @MainActor
-    func testResetForRecoveryClearsDismissAction() {
+    func testResetForRecoveryPreservesDismissActionAndMode() {
         let model = OverlayModel()
-        model.onDismiss = {}
+        var dismissed = false
+        model.onDismiss = { dismissed = true }
+        model.mode = .dictation
 
         model.resetForRecovery()
 
-        XCTAssertNil(model.onDismiss)
+        XCTAssertEqual(model.mode, .dictation)
+        model.onDismiss?()
+        XCTAssertTrue(dismissed)
     }
 }
 
 final class DictationOverlayInteractionTests: XCTestCase {
+    /// The observer hops through a main-actor Task, so drain it before
+    /// asserting.
+    @MainActor
+    private func postScreenChange(
+        _ center: NotificationCenter,
+        until done: () -> Bool
+    ) async {
+        center.post(
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        for _ in 0..<100 where !done() {
+            await Task.yield()
+        }
+    }
+
+    @MainActor
+    func testScreenParameterChangeWhileIdleInvalidatesPanel() async {
+        let center = NotificationCenter()
+        let overlay = DictationOverlay(appCenter: center)
+        defer { overlay.invalidatePanel(); overlay.stop() }
+
+        overlay.show(.recording)
+        overlay.hide()
+        XCTAssertTrue(overlay.isPanelAllocated)
+
+        await postScreenChange(center) { !overlay.isPanelAllocated }
+        XCTAssertFalse(overlay.isPanelAllocated)
+        XCTAssertFalse(overlay.isInvalidationPending)
+
+        overlay.show(.recording)
+        XCTAssertTrue(overlay.isPanelAllocated)
+    }
+
+    @MainActor
+    func testScreenParameterChangeDuringWorkDefersToNextIdleShow() async throws {
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let expectedPill = DictationOverlay.islandGeometry(
+            frame: screen.frame,
+            visibleFrame: screen.visibleFrame,
+            safeAreaInsets: screen.safeAreaInsets,
+            auxiliaryTopLeftArea: screen.auxiliaryTopLeftArea,
+            auxiliaryTopRightArea: screen.auxiliaryTopRightArea
+        ).leftWing
+        let center = NotificationCenter()
+        let overlay = DictationOverlay(appCenter: center)
+        defer { overlay.invalidatePanel(); overlay.stop() }
+        var dismissed = false
+        overlay.onDismiss = { dismissed = true }
+
+        overlay.show(.recording)
+        overlay.setToggle(true)
+        let createdBefore = overlay.pillPanelCreations
+        await postScreenChange(center) { overlay.isInvalidationPending }
+        XCTAssertTrue(overlay.isPanelAllocated)
+        XCTAssertTrue(overlay.isInvalidationPending)
+        XCTAssertEqual(overlay.pillPanelCreations, createdBefore)
+        XCTAssertEqual(overlay.pillPanelFrame, expectedPill)
+
+        overlay.hide()
+        overlay.show(.recording)
+        XCTAssertFalse(overlay.isInvalidationPending)
+        XCTAssertTrue(overlay.isPanelAllocated)
+        overlay.setToggle(true)
+        XCTAssertEqual(overlay.pillPanelCreations, createdBefore + 1)
+        overlay.onDismiss?()
+        XCTAssertTrue(dismissed)
+    }
+
+    @MainActor
+    func testScreenParameterChangeDuringWorkReframesMainPanel() async throws {
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let center = NotificationCenter()
+        let overlay = DictationOverlay(appCenter: center)
+        defer { overlay.invalidatePanel(); overlay.stop() }
+
+        overlay.show(.recording)
+        overlay.setMainPanelFrameForTesting(
+            NSRect(x: -5000, y: -5000, width: 400, height: 300)
+        )
+        await postScreenChange(center) { overlay.isInvalidationPending }
+        XCTAssertEqual(overlay.mainPanelFrame, screen.frame)
+        XCTAssertTrue(overlay.isInvalidationPending)
+    }
+
+    @MainActor
+    func testShowWithPendingInvalidationDuringWorkReframes() async throws {
+        let screen = try XCTUnwrap(NSScreen.main ?? NSScreen.screens.first)
+        let center = NotificationCenter()
+        let overlay = DictationOverlay(appCenter: center)
+        defer { overlay.invalidatePanel(); overlay.stop() }
+
+        overlay.show(.recording)
+        await postScreenChange(center) { overlay.isInvalidationPending }
+        overlay.setMainPanelFrameForTesting(
+            NSRect(x: -5000, y: -5000, width: 400, height: 300)
+        )
+        overlay.show(.recording)
+        XCTAssertEqual(overlay.mainPanelFrame, screen.frame)
+        XCTAssertTrue(overlay.isInvalidationPending)
+    }
+
     @MainActor
     func testFullScreenWindowAlwaysIgnoresMouseEvents() {
         let overlay = DictationOverlay()

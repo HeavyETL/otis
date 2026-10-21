@@ -5,6 +5,18 @@ enum Fixed {
     /// follow-up press skips the ~1s hardware ramp-up.
     static let micWarmWindow: TimeInterval = 3
 
+    /// Bluetooth headsets send ~600 ms of silence after the mic starts
+    /// (HFP link setup), clipping the first word; keeping the link open
+    /// longer avoids that. Cost: the mic indicator stays on and playback
+    /// drops to HFP quality while open.
+    static let micWarmWindowBluetooth: TimeInterval = 30
+
+    /// A started engine that has not delivered a single tap buffer by now is
+    /// dead, not slow: healthy inputs deliver their first 4096-frame buffer
+    /// within ~200 ms, and Bluetooth's startup silence still arrives as
+    /// buffers.
+    static let micFirstBufferTimeout: TimeInterval = 0.3
+
     /// Captures shorter than this are padded with silence before hitting
     /// the transcriber, which returns empty transcripts for clips under ~1s.
     static let minClipSeconds: Double = 1.2

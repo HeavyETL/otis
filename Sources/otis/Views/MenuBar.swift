@@ -917,8 +917,13 @@ extension MenuBar: NSMenuDelegate {
         refreshSetupPermissions()
         permissionTimer?.invalidate()
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.refreshSetupPermissions()
+            // assumeIsolated crashed inside the runtime's executor check on
+            // the menu-tracking stack (CodexBar #2250 has the same trace);
+            // a Task starts inside a real main-actor job instead.
+            Task { @MainActor [weak self] in
+                // A tick queued before menuDidClose can still run after it.
+                guard let self, self.permissionTimer != nil else { return }
+                self.refreshSetupPermissions()
             }
         }
         permissionTimer = timer

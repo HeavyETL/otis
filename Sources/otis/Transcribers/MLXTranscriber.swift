@@ -116,6 +116,7 @@ actor MLXTranscriber {
         guard let stt else { throw TranscriberError.notLoaded }
 
         let samples = MLXArray(Self.padded(audio))
+        let vadStarted = Date()
         if let vad {
             // A VAD error falls through to transcription; only a clean
             // "no speech anywhere" verdict drops the capture.
@@ -126,8 +127,21 @@ actor MLXTranscriber {
                 return ""
             }
         }
+        let generateStarted = Date()
         let output = stt.generate(audio: samples)
+        let finished = Date()
         primed = true
+        let message = String(
+            format: "timing: audio %.2fs · vad %.0fms · generate %.0fms"
+                + " · prompt %d tok · gen %d tok @ %.1f tok/s"
+                + " · peak %.2f GB\n",
+            Double(audio.count) / Fixed.sampleRate,
+            generateStarted.timeIntervalSince(vadStarted) * 1000,
+            finished.timeIntervalSince(generateStarted) * 1000,
+            output.promptTokens, output.generationTokens,
+            output.generationTps, output.peakMemoryUsage
+        )
+        FileHandle.standardError.write(Data(message.utf8))
         return Self.sanitize(output.text)
     }
 

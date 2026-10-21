@@ -159,12 +159,11 @@ final class DictationController {
         recordingLoss = { [weak self] samples in
             self?.handleUnexpectedRecordingLoss(samples)
         }
-        capture.setPreferredDevice(uid: microphones.snapshot.selectedUID)
-
         let overlayRef = self.overlay
         capture.onLevel = { level in
             overlayRef?.pushLevel(level)
         }
+        capture.setPreferredDevice(uid: microphones.snapshot.selectedUID)
 
         startInjectionConsumer()
         monitor.onEvent = { [weak self] event in

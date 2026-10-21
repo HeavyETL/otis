@@ -1,4 +1,5 @@
 import AVFoundation
+import AppKit
 import Accelerate
 import Foundation
 
@@ -9,7 +10,24 @@ struct DetectionAudio: Sendable {
 
 protocol RecordingSession: AnyObject {
     var isRunning: Bool { get }
+    /// False once the pinned device no longer resolves to the device the
+    /// session was built for.
+    var isCurrent: Bool { get }
+    /// Bluetooth inputs get a longer warm window; see
+    /// `Fixed.micWarmWindowBluetooth`.
+    var isBluetooth: Bool { get }
+    /// True once the tap has received a buffer since the last `start()`.
+    var hasDeliveredAudio: Bool { get }
+    /// The bound input changed since the build (e.g. a Bluetooth rate
+    /// flip). Its configuration notice may have fired before the recorder
+    /// adopted the session, so the recorder asks instead of waiting.
+    var isStale: Bool { get }
+    var staleDescription: String { get }
+    /// How long a healthy start may take to deliver its first buffer.
+    var firstBufferDeadline: TimeInterval { get }
 
+    func start() throws
+    func pause()
     func beginCapture()
     func finishCapture() -> [Float]
     func discardCapture()
@@ -18,11 +36,95 @@ protocol RecordingSession: AnyObject {
     func shutdown()
 }
 
-typealias RecordingSessionFactory = @MainActor (
+extension RecordingSession {
+    var staleDescription: String { "" }
+}
+
+/// Not main-actor isolated: `Recorder.prepare()` builds on its build
+/// executor so engine setup never blocks the menu bar or overlay.
+typealias RecordingSessionFactory = (
     _ preferredDeviceUID: String?,
     _ levelHandler: ((Float) -> Void)?,
     _ onConfigurationChange: @escaping @MainActor () -> Void
 ) throws -> any RecordingSession
+
+typealias RecordingBuildExecutor = (
+    @escaping @Sendable () -> Void
+) -> Void
+
+/// Runs a cold build on the build queue and waits for it, so the build
+/// starts only after pending teardowns and prepares release the device.
+typealias RecordingBuildSync = (
+    () throws -> any RecordingSession
+) throws -> any RecordingSession
+
+/// The audio thread reads the level handler while main may replace it;
+/// sessions hold this forwarder so `onLevel` can be set after a build.
+private final class LevelForwarder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var handler: ((Float) -> Void)?
+
+    func set(_ handler: ((Float) -> Void)?) {
+        lock.withLock { self.handler = handler }
+    }
+
+    func forward(_ level: Float) {
+        lock.withLock { handler }?(level)
+    }
+}
+
+/// Injectable so tests drive the first-buffer watchdog without sleeping.
+typealias RecordingCheckScheduler = (
+    _ delay: TimeInterval,
+    _ check: @escaping @MainActor () -> Void
+) -> Void
+
+/// Hands sessions and factories across the build executor boundary. The
+/// serial build queue plus generation checks keep each value on one
+/// thread at a time.
+private final class UncheckedBox<Value>: @unchecked Sendable {
+    let value: Value
+
+    init(_ value: Value) {
+        self.value = value
+    }
+}
+
+/// Serial so a retired session's teardown always finishes before the next
+/// build binds the same device.
+private let recordingBuildQueue = DispatchQueue(
+    label: "otis.recording.build",
+    qos: .userInitiated
+)
+
+/// Watches for the pinned mic to reappear after a failed prepare. The
+/// install closure returns a cancel closure, or nil if installation failed.
+struct RecordingDeviceWatcher {
+    var install: (
+        _ onChange: @escaping @Sendable () -> Void
+    ) -> (() -> Void)?
+    var isAvailable: (_ uid: String) -> Bool
+
+    static let live = RecordingDeviceWatcher(
+        install: { onChange in
+            guard let block = AudioDevices.addDeviceListListener(
+                queue: deviceWatchQueue,
+                handler: onChange
+            ) else { return nil }
+            return {
+                AudioDevices.removeDeviceListListener(
+                    block,
+                    queue: deviceWatchQueue
+                )
+            }
+        },
+        isAvailable: { AudioDevices.containsDevice(uid: $0) }
+    )
+}
+
+private let deviceWatchQueue = DispatchQueue(
+    label: "otis.recording.device-watch"
+)
 
 /// NSLock guard: the audio render thread writes samples
 /// concurrently.
@@ -224,22 +326,37 @@ final class Recorder {
         case converterCreationFailed
         case preferredDeviceUnavailable
         case preferredDeviceSelectionFailed(OSStatus)
+        case inputFormatUnstable
     }
 
     private enum State {
         case idle
+        case prepared
         case recording
         case warm
     }
 
-    var onLevel: ((Float) -> Void)?
+    var onLevel: ((Float) -> Void)? {
+        didSet { levelForwarder.set(onLevel) }
+    }
+    private let levelForwarder = LevelForwarder()
+    private let buildSync: RecordingBuildSync
     private let onRecordingLoss: (@MainActor ([Float]) -> Void)?
     private let sessionFactory: RecordingSessionFactory
+    private let buildExecutor: RecordingBuildExecutor
+    private var pendingBuildGeneration: Int?
     private var state = State.idle
     private var session: (any RecordingSession)?
     private var preferredDeviceUID: String?
     private var warmTask: Task<Void, Never>?
+    private let scheduleCheck: RecordingCheckScheduler
+    /// Bumped on every schedule and stop, so a pending silence check
+    /// belonging to an earlier press or session is a no-op.
+    private var silenceCheckID = 0
     private(set) var generation = 0
+    nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
+    private let deviceWatcher: RecordingDeviceWatcher
+    nonisolated(unsafe) private var cancelDeviceWatch: (() -> Void)?
 
     init(
         onLevel: ((Float) -> Void)? = nil,
@@ -255,11 +372,192 @@ final class Recorder {
                 levelHandler: levelHandler,
                 onConfigurationChange: onConfigurationChange
             )
-        }
+        },
+        buildExecutor: @escaping RecordingBuildExecutor = {
+            recordingBuildQueue.async(execute: $0)
+        },
+        buildSync: @escaping RecordingBuildSync = {
+            try recordingBuildQueue.sync(execute: $0)
+        },
+        scheduleCheck: @escaping RecordingCheckScheduler = { delay, check in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                MainActor.assumeIsolated { check() }
+            }
+        },
+        deviceWatcher: RecordingDeviceWatcher = .live
     ) {
         self.onLevel = onLevel
+        levelForwarder.set(onLevel)
+        self.buildSync = buildSync
         self.onRecordingLoss = onRecordingLoss
         self.sessionFactory = sessionFactory
+        self.buildExecutor = buildExecutor
+        self.scheduleCheck = scheduleCheck
+        self.deviceWatcher = deviceWatcher
+        wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didWakeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.rebuildPrepared(reason: "wake")
+            }
+        }
+    }
+
+    deinit {
+        if let wakeObserver {
+            NSWorkspace.shared.notificationCenter
+                .removeObserver(wakeObserver)
+        }
+        cancelDeviceWatch?()
+        // Dropping the last reference elsewhere could run session deinit on
+        // an audio callback thread, where engine teardown can deadlock.
+        if let session {
+            let box = UncheckedBox(session)
+            buildExecutor { box.value.shutdown() }
+        }
+    }
+
+    /// Bluetooth mics are often not reconnected yet after wake, and nothing
+    /// else retries, so the first press would pay a cold build.
+    private func watchForPreferredDevice() {
+        guard cancelDeviceWatch == nil else { return }
+        cancelDeviceWatch = deviceWatcher.install { [weak self] in
+            let deliver: @Sendable () -> Void = { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.preferredDeviceListChanged()
+                }
+            }
+            if Thread.isMainThread {
+                deliver()
+            } else {
+                DispatchQueue.main.async(execute: deliver)
+            }
+        }
+    }
+
+    private func preferredDeviceListChanged() {
+        guard state == .idle else { return }
+        if let uid = preferredDeviceUID, !deviceWatcher.isAvailable(uid) {
+            return
+        }
+        prepare()
+    }
+
+    private func stopDeviceWatch() {
+        cancelDeviceWatch?()
+        cancelDeviceWatch = nil
+    }
+
+    /// Builds the engine without starting it, off the main thread: a build
+    /// takes 25 to 1850 ms and would freeze the menu bar and overlay.
+    /// Building and tearing down interrupt Bluetooth playback, so pay that
+    /// once here instead of on every key press. A stopped engine keeps the
+    /// mic off.
+    func prepare() {
+        prepare(staleRetried: false)
+    }
+
+    private func prepare(staleRetried: Bool) {
+        guard state == .idle, pendingBuildGeneration == nil else { return }
+        generation += 1
+        let buildGeneration = generation
+        pendingBuildGeneration = buildGeneration
+        let request = UncheckedBox((
+            factory: sessionFactory,
+            uid: preferredDeviceUID,
+            level: levelHandler,
+            onChange: configurationHandler(generation: buildGeneration)
+        ))
+        let started = Date()
+        let executor = buildExecutor
+        buildExecutor { [weak self] in
+            let result: Result<any RecordingSession, Error> = Result {
+                try request.value.factory(
+                    request.value.uid,
+                    request.value.level,
+                    request.value.onChange
+                )
+            }
+            let built = UncheckedBox(result)
+            let deliver: @Sendable () -> Void = { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        // No owner will retire it; shut down off main so
+                        // the last release never lands on a tap thread.
+                        if case .success(let orphan) = built.value {
+                            let box = UncheckedBox(orphan)
+                            executor { box.value.shutdown() }
+                        }
+                        return
+                    }
+                    self.finishPrepare(
+                        built.value,
+                        generation: buildGeneration,
+                        started: started,
+                        staleRetried: staleRetried
+                    )
+                }
+            }
+            if Thread.isMainThread {
+                deliver()
+            } else {
+                DispatchQueue.main.async(execute: deliver)
+            }
+        }
+    }
+
+    private func finishPrepare(
+        _ result: Result<any RecordingSession, Error>,
+        generation buildGeneration: Int,
+        started: Date,
+        staleRetried: Bool
+    ) {
+        if pendingBuildGeneration == buildGeneration {
+            pendingBuildGeneration = nil
+        }
+        guard generation == buildGeneration, state == .idle else {
+            if case .success(let stale) = result {
+                retire(stale)
+            }
+            return
+        }
+        switch result {
+        case .success(let built):
+            // Its configuration notice was dropped while state was idle.
+            // Rebuild once; a device still flapping after that is left to
+            // the press, which goes cold on a stale session.
+            if built.isStale, !staleRetried {
+                FileHandle.standardError.write(
+                    Data("◌ mic changed during prepare, rebuilding\n".utf8)
+                )
+                retire(built)
+                prepare(staleRetried: true)
+                return
+            }
+            session = built
+            state = .prepared
+            stopDeviceWatch()
+            let message = String(
+                format: "◌ mic prepared in %.0fms (off-main)\n",
+                Date().timeIntervalSince(started) * 1000
+            )
+            FileHandle.standardError.write(Data(message.utf8))
+        case .failure(let error):
+            FileHandle.standardError.write(
+                Data("◌ mic prepare failed: \(error)\n".utf8)
+            )
+            // Both clear up when the device list settles (a reconnecting
+            // Bluetooth mic flaps its rate); other errors will not.
+            switch error {
+            case CaptureError.preferredDeviceUnavailable,
+                 CaptureError.inputFormatUnstable:
+                watchForPreferredDevice()
+            default:
+                stopDeviceWatch()
+            }
+        }
     }
 
     func start() throws {
@@ -271,38 +569,178 @@ final class Recorder {
                 cancelWarmTask()
                 session.beginCapture()
                 state = .recording
+                FileHandle.standardError.write(
+                    Data("timing: mic warm start\n".utf8)
+                )
                 return
+            }
+            invalidateSession(discard: true)
+        case .prepared:
+            if let session, session.isCurrent, !session.isStale {
+                let started = Date()
+                do {
+                    try session.start()
+                    session.beginCapture()
+                    state = .recording
+                    let message = String(
+                        format: "timing: mic prepared start in %.0fms\n",
+                        Date().timeIntervalSince(started) * 1000
+                    )
+                    FileHandle.standardError.write(Data(message.utf8))
+                    scheduleSilenceCheck(retried: false)
+                    return
+                } catch {
+                    FileHandle.standardError.write(Data(
+                        "◌ prepared mic failed to start: \(error)\n".utf8
+                    ))
+                }
+            } else if let session {
+                FileHandle.standardError.write(Data(
+                    ("◌ prepared mic rejected · current \(session.isCurrent)"
+                        + " · stale \(session.isStale)"
+                        + " · \(session.staleDescription)\n").utf8
+                ))
             }
             invalidateSession(discard: true)
         case .idle:
             cancelWarmTask()
-        }
-
-        generation += 1
-        let sessionGeneration = generation
-        do {
-            let newSession = try sessionFactory(
-                preferredDeviceUID,
-                onLevel
-            ) { [weak self] in
-                self?.handleConfigurationChange(
-                    generation: sessionGeneration
+            if pendingBuildGeneration != nil {
+                // Waiting would stall the press for an unknown time; the
+                // cold build below bumps generation, so the late result
+                // is shut down instead of adopted.
+                pendingBuildGeneration = nil
+                FileHandle.standardError.write(
+                    Data("◌ mic prepare still pending, building cold\n".utf8)
                 )
             }
+        }
+
+        let createStarted = Date()
+        do {
+            let newSession = try makeSession()
             session = newSession
+            stopDeviceWatch()
+            try newSession.start()
+            let message = String(
+                format: "timing: mic cold start in %.0fms\n",
+                Date().timeIntervalSince(createStarted) * 1000
+            )
+            FileHandle.standardError.write(Data(message.utf8))
             newSession.beginCapture()
             state = .recording
+            scheduleSilenceCheck(retried: false)
         } catch {
+            session?.shutdown()
             session = nil
             state = .idle
             throw error
         }
     }
 
+    /// An engine prepared before a Bluetooth input flipped to its call-mode
+    /// rate can start without error yet never deliver a buffer or post a
+    /// configuration change. Nothing else would notice, so the press
+    /// would silently record nothing.
+    private func scheduleSilenceCheck(retried: Bool) {
+        silenceCheckID += 1
+        let checkID = silenceCheckID
+        let delay = session?.firstBufferDeadline
+            ?? Fixed.micFirstBufferTimeout
+        scheduleCheck(delay) { [weak self] in
+            self?.handleSilenceCheck(id: checkID, retried: retried)
+        }
+    }
+
+    /// Low-rate Bluetooth taps fill a buffer slowly (4096 frames take
+    /// 512 ms at 8 kHz), so allow two buffers before calling it silent.
+    nonisolated static func firstBufferDeadline(
+        tapFrames: AVAudioFrameCount,
+        sampleRate: Double
+    ) -> TimeInterval {
+        guard sampleRate > 0 else { return Fixed.micFirstBufferTimeout }
+        return max(
+            Fixed.micFirstBufferTimeout,
+            2 * Double(tapFrames) / sampleRate
+        )
+    }
+
+    private func handleSilenceCheck(id: Int, retried: Bool) {
+        guard id == silenceCheckID, state == .recording, let session,
+              !session.hasDeliveredAudio
+        else { return }
+        // One rebuild per press: a device that stays silent after a fresh
+        // build will not be fixed by looping, and each build glitches
+        // Bluetooth playback.
+        guard !retried else {
+            FileHandle.standardError.write(
+                Data("◌ mic still silent after rebuild\n".utf8)
+            )
+            return
+        }
+        FileHandle.standardError.write(
+            Data("◌ mic silent after start, rebuilding\n".utf8)
+        )
+        session.discardCapture()
+        self.session = nil
+        retire(session)
+        // Cold build while the press is live: waiting for an async prepare
+        // would lose more audio than the build stall costs.
+        do {
+            let newSession = try makeSession()
+            self.session = newSession
+            try newSession.start()
+            newSession.beginCapture()
+            scheduleSilenceCheck(retried: true)
+        } catch {
+            self.session?.shutdown()
+            self.session = nil
+            state = .idle
+            FileHandle.standardError.write(
+                Data("◌ mic rebuild after silence failed: \(error)\n".utf8)
+            )
+            // Without this the controller stays in recording with no mic.
+            onRecordingLoss?([])
+            prepare()
+        }
+    }
+
+    /// Builds through `buildSync`, which blocks main behind any queued
+    /// teardown or in-flight prepare. Accepted: the press is already cold,
+    /// and binding the device twice can flip a Bluetooth rate mid-build
+    /// and crash in installTap.
+    private func makeSession() throws -> any RecordingSession {
+        generation += 1
+        let factory = sessionFactory
+        let uid = preferredDeviceUID
+        let level = levelHandler
+        let onChange = configurationHandler(generation: generation)
+        return try buildSync { try factory(uid, level, onChange) }
+    }
+
+    private var levelHandler: (Float) -> Void {
+        { [levelForwarder] level in levelForwarder.forward(level) }
+    }
+
+    private func configurationHandler(
+        generation sessionGeneration: Int
+    ) -> @MainActor () -> Void {
+        { [weak self] in
+            self?.handleConfigurationChange(generation: sessionGeneration)
+        }
+    }
+
+    /// Teardown costs as much as a build, so it runs on the build
+    /// executor; serial ordering finishes it before the next build.
+    private func retire(_ retired: any RecordingSession) {
+        let box = UncheckedBox(retired)
+        buildExecutor { box.value.shutdown() }
+    }
+
     @discardableResult
     func stop() -> [Float] {
         guard state == .recording, let session else { return [] }
         let captured = session.finishCapture()
+        silenceCheckID += 1
         state = .warm
         scheduleWarmExpiration(generation: generation)
         return captured
@@ -323,11 +761,13 @@ final class Recorder {
 
     func setPreferredDevice(uid: String?) {
         preferredDeviceUID = uid
+        stopDeviceWatch()
         if state == .recording {
             let message = "◌ mic changed mid-recording, capture dropped\n"
             FileHandle.standardError.write(Data(message.utf8))
         }
         invalidateSession(discard: state == .recording)
+        prepare()
     }
 
     func handleWarmExpiration(generation expectedGeneration: Int) {
@@ -337,11 +777,28 @@ final class Recorder {
         guard generation == expectedGeneration, state == .warm else {
             return
         }
-        generation += 1
         cancelWarmTask()
-        session?.shutdown()
-        session = nil
-        state = .idle
+        // Once a Bluetooth mic has started, the device sits at its call-mode
+        // rate; an engine prepared at the idle rate can start silent. Paying
+        // one rebuild and playback glitch per warm expiry beats a dead press.
+        if session?.isBluetooth == true {
+            rebuildPrepared(reason: "bluetooth warm expired")
+            return
+        }
+        session?.pause()
+        state = .prepared
+    }
+
+    /// A stopped engine can go stale across sleep without a configuration
+    /// notification; rebuilding keeps the next press on the fast path.
+    private func rebuildPrepared(reason: String) {
+        guard state == .prepared || state == .idle || state == .warm
+        else { return }
+        FileHandle.standardError.write(
+            Data("◌ mic rebuild: \(reason)\n".utf8)
+        )
+        invalidateSession(discard: false)
+        prepare()
     }
 
     private func handleConfigurationChange(generation expected: Int) {
@@ -364,8 +821,8 @@ final class Recorder {
             generation += 1
             cancelWarmTask()
             captured = session.finishCapture()
-            session.shutdown()
             self.session = nil
+            retire(session)
             state = .idle
         } else {
             invalidateSession(discard: true)
@@ -374,25 +831,50 @@ final class Recorder {
         if wasRecording {
             onRecordingLoss?(captured)
         }
+        prepare()
     }
 
     private func invalidateSession(discard: Bool) {
         generation += 1
+        pendingBuildGeneration = nil
         cancelWarmTask()
-        if discard {
-            session?.discardCapture()
+        silenceCheckID += 1
+        if let session {
+            if discard {
+                session.discardCapture()
+            }
+            self.session = nil
+            retire(session)
         }
-        session?.shutdown()
-        session = nil
         state = .idle
+    }
+
+    nonisolated static func warmWindow(
+        for session: (any RecordingSession)?
+    ) -> TimeInterval {
+        session?.isBluetooth == true
+            ? Fixed.micWarmWindowBluetooth
+            : Fixed.micWarmWindow
+    }
+
+    /// The tap must use the hardware rate; AVAudioEngine raises an
+    /// uncatchable ObjC exception otherwise.
+    nonisolated static func tapFormat(
+        hardware: AVAudioFormat,
+        output: AVAudioFormat
+    ) -> AVAudioFormat? {
+        guard hardware.sampleRate > 0,
+              hardware.sampleRate == output.sampleRate,
+              output.channelCount > 0
+        else { return nil }
+        return output
     }
 
     private func scheduleWarmExpiration(generation: Int) {
         cancelWarmTask()
+        let window = Self.warmWindow(for: session)
         warmTask = Task { [weak self] in
-            let nanoseconds = UInt64(
-                Fixed.micWarmWindow * 1_000_000_000
-            )
+            let nanoseconds = UInt64(window * 1_000_000_000)
             try? await Task.sleep(nanoseconds: nanoseconds)
             guard !Task.isCancelled else { return }
             self?.handleWarmExpiration(generation: generation)
@@ -451,10 +933,33 @@ private final class LiveRecordingSession: RecordingSession {
     private let inputSelection: RecordingInputSelection
     private let onConfigurationChange: @MainActor () -> Void
     private var tapInstalled = false
-    private var isShutdown = false
+    /// Guarded by settledLock: written from build queue, main and deinit,
+    /// read on main and deviceListQueue.
+    private var _isShutdown = false
+    private var isShutdown: Bool { settledLock.withLock { _isShutdown } }
     private let settledLock = NSLock()
     private var _settled = false
     private var _lossSent = false
+    private var startedAt = Date()
+    private var startedHostTime: UInt64 = 0
+    private var readyPending = false
+    private static let tapFrames: AVAudioFrameCount = 4096
+    private var builtSignature: InputSignature?
+    let isBluetooth: Bool
+    let firstBufferDeadline: TimeInterval
+
+    var isStale: Bool {
+        !isShutdown && Self.signature(of: input) != builtSignature
+    }
+
+    var staleDescription: String {
+        "built \(String(describing: builtSignature))"
+            + " now \(Self.signature(of: input))"
+    }
+
+    var hasDeliveredAudio: Bool {
+        settledLock.withLock { !readyPending }
+    }
 
     var isRunning: Bool {
         engine.isRunning && inputSelection.isCurrent()
@@ -482,7 +987,23 @@ private final class LiveRecordingSession: RecordingSession {
             )
         }
         engine.prepare()
-        let inputFormat = input.outputFormat(forBus: 0)
+        // Bluetooth inputs flip between idle and call-mode rates while we
+        // build; installTap with a stale rate throws an ObjC exception
+        // Swift cannot catch. Re-reading right before the tap narrows the
+        // window but cannot close it. Sleeping is fine: every build, cold
+        // ones included, runs on the serial build queue, never main.
+        var tapFormat: AVAudioFormat?
+        for attempt in 0..<4 {
+            if attempt > 0 { Thread.sleep(forTimeInterval: 0.02) }
+            tapFormat = Recorder.tapFormat(
+                hardware: input.inputFormat(forBus: 0),
+                output: input.outputFormat(forBus: 0)
+            )
+            if tapFormat != nil { break }
+        }
+        guard let inputFormat = tapFormat else {
+            throw Recorder.CaptureError.inputFormatUnstable
+        }
         let outputFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: Fixed.sampleRate,
@@ -500,35 +1021,25 @@ private final class LiveRecordingSession: RecordingSession {
             levelHandler: levelHandler
         )
         self.pipeline = pipeline
+        // Read after the stable format so the signature matches what the
+        // tap binds; the tap closure captures self, so set lets first.
+        let signature = Self.signature(of: input)
+        isBluetooth = Self.isBluetooth(device: signature.device)
+        firstBufferDeadline = Recorder.firstBufferDeadline(
+            tapFrames: Self.tapFrames,
+            sampleRate: inputFormat.sampleRate
+        )
+        builtSignature = signature
 
-        let startedAt = Date()
-        var firstBufferLogged = false
         input.installTap(
             onBus: 0,
-            bufferSize: 4096,
+            bufferSize: Self.tapFrames,
             format: inputFormat
-        ) { [weak self] buffer, _ in
-            if !firstBufferLogged {
-                firstBufferLogged = true
-                self?.settledLock.withLock { self?._settled = true }
-                let milliseconds = Date()
-                    .timeIntervalSince(startedAt) * 1000
-                let message = String(
-                    format: "◌ mic ready in %.0fms\n",
-                    milliseconds
-                )
-                FileHandle.standardError.write(Data(message.utf8))
-            }
+        ) { [weak self] buffer, when in
+            self?.logReady(buffer, when)
             pipeline.consume(buffer)
         }
         tapInstalled = true
-
-        do {
-            try engine.start()
-        } catch {
-            tearDown(logRelease: false)
-            throw Recorder.CaptureError.engineStartFailed(error)
-        }
         if let preferredDeviceUID,
            AudioDevices.containsDevice(uid: preferredDeviceUID) {
             deviceListObserver = AudioDevices.addDeviceListListener(
@@ -545,15 +1056,152 @@ private final class LiveRecordingSession: RecordingSession {
         ) { [weak self] _ in
             guard let self else { return }
             let settled = self.settledLock.withLock { self._settled }
+            let signature = Self.signature(of: self.input)
+            let message = String(
+                format: "◌ engine config change · settled %d · running %d"
+                    + " · device %u @ %.0f Hz x%u\n",
+                settled ? 1 : 0, self.engine.isRunning ? 1 : 0,
+                signature.device, signature.sampleRate, signature.channels
+            )
+            FileHandle.standardError.write(Data(message.utf8))
             guard settled else { return }
+            // A stopped engine reports configuration changes for its own
+            // build; rebuilding on those loops, and each rebuild interrupts
+            // Bluetooth playback. Rebuild only if the bound input changed.
+            if !self.engine.isRunning,
+               Self.signature(of: self.input) == self.builtSignature {
+                return
+            }
             Task { @MainActor in
                 onConfigurationChange()
             }
         }
+        settledLock.withLock { _settled = true }
+    }
+
+    private struct InputSignature: Equatable {
+        let device: AudioDeviceID
+        let sampleRate: Double
+        let channels: AVAudioChannelCount
+    }
+
+    private static func signature(of input: AVAudioInputNode) -> InputSignature {
+        var device = AudioDeviceID(0)
+        if let unit = input.audioUnit {
+            var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+            AudioUnitGetProperty(
+                unit,
+                kAudioOutputUnitProperty_CurrentDevice,
+                kAudioUnitScope_Global,
+                0,
+                &device,
+                &size
+            )
+        }
+        let format = input.inputFormat(forBus: 0)
+        return InputSignature(
+            device: device,
+            sampleRate: format.sampleRate,
+            channels: format.channelCount
+        )
+    }
+
+    private static func isBluetooth(device: AudioDeviceID) -> Bool {
+        guard device != 0 else { return false }
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyTransportType,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        let status = AudioObjectGetPropertyData(
+            device, &address, 0, nil, &size, &transport
+        )
+        return status == noErr
+            && (transport == kAudioDeviceTransportTypeBluetooth
+                || transport == kAudioDeviceTransportTypeBluetoothLE)
+    }
+
+    var isCurrent: Bool {
+        !isShutdown && inputSelection.isCurrent()
+    }
+
+    /// Starting the engine posts its own configuration notification, which
+    /// must not be mistaken for a device change until audio flows.
+    func start() throws {
+        settledLock.withLock {
+            _settled = false
+            startedAt = Date()
+            startedHostTime = mach_absolute_time()
+            readyPending = true
+        }
+        do {
+            try engine.start()
+        } catch {
+            settledLock.withLock { _settled = true }
+            throw Recorder.CaptureError.engineStartFailed(error)
+        }
+    }
+
+    func pause() {
+        engine.stop()
+    }
+
+    /// Diagnostic: hardware timestamp of the first buffer relative to
+    /// `start()` shows how long the device took to deliver audio.
+    private func logReady(_ buffer: AVAudioPCMBuffer, _ when: AVAudioTime) {
+        let snapshot: (Date, UInt64)? = settledLock.withLock {
+            guard readyPending else { return nil }
+            readyPending = false
+            _settled = true
+            return (startedAt, startedHostTime)
+        }
+        guard let (startedAt, startedHostTime) = snapshot else { return }
+        let captureMs = when.isHostTimeValid
+            ? (AVAudioTime.seconds(forHostTime: when.hostTime)
+                - AVAudioTime.seconds(forHostTime: startedHostTime)) * 1000
+            : .nan
+        let message = String(
+            format: "◌ mic ready in %.0fms · audio starts %.0fms"
+                + " · %d frames @ %.0f Hz\n",
+            Date().timeIntervalSince(startedAt) * 1000,
+            captureMs, Int(buffer.frameLength), buffer.format.sampleRate
+        )
+        FileHandle.standardError.write(Data(message.utf8))
     }
 
     deinit {
-        tearDown(logRelease: true)
+        // Deinit can run on a tap or CoreAudio thread after a weak-self
+        // promotion; removing the tap or stopping the engine there can
+        // deadlock, so hand the parts to the build queue instead.
+        guard settledLock.withLock({
+            let first = !_isShutdown
+            _isShutdown = true
+            return first
+        }) else { return }
+        let parts = UncheckedBox((
+            engine: engine,
+            input: input,
+            pipeline: pipeline,
+            configurationObserver: configurationObserver,
+            deviceListObserver: deviceListObserver,
+            deviceListQueue: deviceListQueue,
+            tapInstalled: tapInstalled
+        ))
+        recordingBuildQueue.async {
+            let p = parts.value
+            Self.release(
+                engine: p.engine,
+                input: p.input,
+                pipeline: p.pipeline,
+                configurationObserver: p.configurationObserver,
+                deviceListObserver: p.deviceListObserver,
+                deviceListQueue: p.deviceListQueue,
+                tapInstalled: p.tapInstalled,
+                logRelease: true
+            )
+        }
     }
     func beginCapture() {
         pipeline.beginCapture()
@@ -591,22 +1239,51 @@ private final class LiveRecordingSession: RecordingSession {
     }
 
     private func tearDown(logRelease: Bool) {
-        guard !isShutdown else { return }
-        isShutdown = true
+        // Check-and-set under the lock so concurrent callers tear down once.
+        guard settledLock.withLock({
+            let first = !_isShutdown
+            _isShutdown = true
+            return first
+        }) else { return }
+        let deviceListObserver = self.deviceListObserver
+        let configurationObserver = self.configurationObserver
+        let tapInstalled = self.tapInstalled
+        self.deviceListObserver = nil
+        self.configurationObserver = nil
+        self.tapInstalled = false
+        Self.release(
+            engine: engine,
+            input: input,
+            pipeline: pipeline,
+            configurationObserver: configurationObserver,
+            deviceListObserver: deviceListObserver,
+            deviceListQueue: deviceListQueue,
+            tapInstalled: tapInstalled,
+            logRelease: logRelease
+        )
+    }
+
+    private static func release(
+        engine: AVAudioEngine,
+        input: AVAudioInputNode,
+        pipeline: RecordingPipeline,
+        configurationObserver: NSObjectProtocol?,
+        deviceListObserver: AudioObjectPropertyListenerBlock?,
+        deviceListQueue: DispatchQueue,
+        tapInstalled: Bool,
+        logRelease: Bool
+    ) {
         if let deviceListObserver {
             AudioDevices.removeDeviceListListener(
                 deviceListObserver,
                 queue: deviceListQueue
             )
-            self.deviceListObserver = nil
         }
         if let configurationObserver {
             NotificationCenter.default.removeObserver(configurationObserver)
-            self.configurationObserver = nil
         }
         if tapInstalled {
             input.removeTap(onBus: 0)
-            tapInstalled = false
         }
         engine.stop()
         pipeline.discardCapture()

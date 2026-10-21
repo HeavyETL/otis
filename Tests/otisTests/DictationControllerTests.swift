@@ -10,6 +10,21 @@ private final class ControllerRecordingSession: RecordingSession {
     var isRunning = true
     var samples: [Float] = []
     var beginCount = 0
+    var isCurrent = true
+    var isBluetooth = false
+    var hasDeliveredAudio = true
+    var isStale = false
+    var firstBufferDeadline = Fixed.micFirstBufferTimeout
+    var startFailure: Error?
+
+    func start() throws {
+        if let startFailure { throw startFailure }
+        isRunning = true
+    }
+
+    func pause() {
+        isRunning = false
+    }
 
     func beginCapture() {
         beginCount += 1
@@ -55,12 +70,16 @@ private final class ControllerCapture {
         let recorder = Recorder(
             onRecordingLoss: onLoss,
             sessionFactory: { [self] uid, _, _ in
-                requestedUIDs.append(uid)
-                if let failure { throw failure }
-                let session = ControllerRecordingSession()
-                sessions.append(session)
-                return session
-            }
+                try MainActor.assumeIsolated {
+                    requestedUIDs.append(uid)
+                    if let failure { throw failure }
+                    let session = ControllerRecordingSession()
+                    sessions.append(session)
+                    return session
+                }
+            },
+            buildExecutor: { $0() },
+            buildSync: { try $0() }
         )
         self.recorder = recorder
         return recorder
@@ -369,6 +388,8 @@ final class DictationControllerTests: XCTestCase {
     func testPermissionDeniedIgnoresReleaseAndReportsLossOnce() async throws {
         let harness = try await makeHarness()
         harness.capture.failure = .microphonePermissionDenied
+        harness.capture.session?.startFailure =
+            Recorder.CaptureError.microphonePermissionDenied
 
         harness.controller.handleHotkeyEvent(.pressed)
         harness.release(after: 0)
@@ -386,6 +407,8 @@ final class DictationControllerTests: XCTestCase {
     func testCaptureFailureDoesNotLatchToggleAndCanRetry() async throws {
         let harness = try await makeHarness()
         harness.capture.failure = .converterCreationFailed
+        harness.capture.session?.startFailure =
+            Recorder.CaptureError.converterCreationFailed
 
         harness.controller.handleHotkeyEvent(.pressed)
         harness.release(after: 0)

@@ -16,6 +16,24 @@ private final class FakeRecordingSession: RecordingSession {
     var drainCount = 0
     var levelHandler: ((Float) -> Void)?
     var configurationChanged: (() -> Void)?
+    nonisolated var isCurrent = true
+    nonisolated var isBluetooth = false
+    nonisolated var hasDeliveredAudio = true
+    nonisolated var isStale = false
+    nonisolated var firstBufferDeadline = Fixed.micFirstBufferTimeout
+    var startCount = 0
+    var pauseCount = 0
+    var startFailure: Error?
+
+    nonisolated func start() throws {
+        startCount += 1
+        if let startFailure { throw startFailure }
+    }
+
+    nonisolated func pause() {
+        pauseCount += 1
+        isRunning = false
+    }
 
     nonisolated func beginCapture() {
         beginCount += 1
@@ -84,13 +102,17 @@ private final class FakeRecordingSession: RecordingSession {
     }
 }
 
-@MainActor
+/// Not main-actor isolated: the recorder calls the factory from its build
+/// executor, which tests run on the main thread.
 private final class FakeRecordingSessionFactory {
     var nextSamples: [Float] = []
     var nextIsRunning = true
+    var nextHasDeliveredAudio = true
     var requestedUIDs: [String?] = []
     var sessions: [FakeRecordingSession] = []
     var failure: Recorder.CaptureError?
+    var nextIsStale = false
+    var onMake: (() -> Void)?
 
     func makeFactory() -> RecordingSessionFactory {
         { [weak self] uid, levelHandler, configurationChanged in
@@ -98,12 +120,15 @@ private final class FakeRecordingSessionFactory {
                 throw Recorder.CaptureError.converterCreationFailed
             }
             self.requestedUIDs.append(uid)
+            self.onMake?()
             if let failure = self.failure {
                 throw failure
             }
             let session = FakeRecordingSession()
             session.samplesOnBegin = self.nextSamples
             session.isRunning = self.nextIsRunning
+            session.hasDeliveredAudio = self.nextHasDeliveredAudio
+            session.isStale = self.nextIsStale
             session.levelHandler = levelHandler
             session.configurationChanged = configurationChanged
             self.sessions.append(session)
@@ -129,12 +154,271 @@ final class RecorderTests: XCTestCase {
     private func makeCapture(
         factory: FakeRecordingSessionFactory,
         onLevel: ((Float) -> Void)? = nil,
-        onRecordingLoss: (@MainActor ([Float]) -> Void)? = nil
+        onRecordingLoss: (@MainActor ([Float]) -> Void)? = nil,
+        buildExecutor: @escaping RecordingBuildExecutor = { $0() },
+        buildSync: @escaping RecordingBuildSync = { try $0() },
+        scheduleCheck: @escaping RecordingCheckScheduler = { _, _ in },
+        deviceWatcher: RecordingDeviceWatcher = RecordingDeviceWatcher(
+            install: { _ in nil },
+            isAvailable: { _ in false }
+        )
     ) -> Recorder {
         Recorder(
             onLevel: onLevel,
             onRecordingLoss: onRecordingLoss,
-            sessionFactory: factory.makeFactory()
+            sessionFactory: factory.makeFactory(),
+            buildExecutor: buildExecutor,
+            buildSync: buildSync,
+            scheduleCheck: scheduleCheck,
+            deviceWatcher: deviceWatcher
+        )
+    }
+
+    @MainActor
+    private final class FakeDeviceWatcher {
+        var handlers: [@Sendable () -> Void] = []
+        var removeCount = 0
+        var available = false
+
+        var watcher: RecordingDeviceWatcher {
+            RecordingDeviceWatcher(
+                install: { [self] handler in
+                    handlers.append(handler)
+                    return { [self] in
+                        MainActor.assumeIsolated { removeCount += 1 }
+                    }
+                },
+                isAvailable: { [self] _ in available }
+            )
+        }
+
+        var activeCount: Int { handlers.count - removeCount }
+    }
+
+    @MainActor
+    func testUnavailablePreferredDeviceInstallsOneWatcher() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .preferredDeviceUnavailable
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+        capture.prepare()
+        XCTAssertEqual(devices.handlers.count, 1)
+        XCTAssertEqual(devices.activeCount, 1)
+
+        devices.handlers[0]()
+        XCTAssertEqual(factory.requestedUIDs.count, 2)
+        XCTAssertEqual(devices.handlers.count, 1)
+    }
+
+    @MainActor
+    func testWatcherRebuildsWhenDeviceReturnsAndRemovesOnAdoption() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .preferredDeviceUnavailable
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+        XCTAssertEqual(devices.activeCount, 1)
+
+        factory.failure = nil
+        devices.available = true
+        devices.handlers[0]()
+
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.requestedUIDs.last, "buds")
+        XCTAssertEqual(devices.activeCount, 0)
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].startCount, 1)
+    }
+
+    @MainActor
+    func testSetPreferredDeviceRemovesOldWatcher() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .preferredDeviceUnavailable
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+        XCTAssertEqual(devices.activeCount, 1)
+
+        factory.failure = nil
+        capture.setPreferredDevice(uid: nil)
+        XCTAssertEqual(devices.removeCount, 1)
+        XCTAssertEqual(devices.activeCount, 0)
+        XCTAssertEqual(factory.sessions.count, 1)
+    }
+
+    @MainActor
+    func testOtherPrepareFailuresDoNotInstallWatcher() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .converterCreationFailed
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+        XCTAssertTrue(devices.handlers.isEmpty)
+    }
+
+    @MainActor
+    private final class CheckQueue {
+        var pending: [(TimeInterval, @MainActor () -> Void)] = []
+
+        var scheduler: RecordingCheckScheduler {
+            { [self] delay, check in pending.append((delay, check)) }
+        }
+
+        func runAll() {
+            let due = pending
+            pending = []
+            for (_, check) in due { check() }
+        }
+    }
+
+    @MainActor
+    func testSilentPreparedStartRebuildsOnceAndKeepsRecording() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+        let prepared = factory.sessions[0]
+        prepared.hasDeliveredAudio = false
+        factory.nextSamples = [0.5, 0.25]
+
+        try capture.start()
+        XCTAssertEqual(checks.pending.count, 1)
+        XCTAssertEqual(checks.pending[0].0, Fixed.micFirstBufferTimeout)
+        checks.runAll()
+
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(prepared.shutdownCount, 1)
+        let rebuilt = factory.sessions[1]
+        XCTAssertEqual(rebuilt.startCount, 1)
+        XCTAssertEqual(rebuilt.beginCount, 1)
+        XCTAssertEqual(capture.stop(), [0.5, 0.25])
+    }
+
+    @MainActor
+    func testDeliveringStartDoesNotRebuild() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+
+        try capture.start()
+        checks.runAll()
+
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+    }
+
+    @MainActor
+    func testStopBeforeSilenceCheckCancelsIt() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.nextHasDeliveredAudio = false
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        try capture.start()
+        _ = capture.stop()
+        // A quick warm restart must not let the old check fire.
+        try capture.start()
+        let staleCheck = checks.pending.removeFirst()
+        staleCheck.1()
+
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+    }
+
+    @MainActor
+    func testSecondSilentStartInSamePressDoesNotLoop() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.nextHasDeliveredAudio = false
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        try capture.start()
+        checks.runAll()
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(checks.pending.count, 1)
+        checks.runAll()
+
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertTrue(checks.pending.isEmpty)
+        XCTAssertEqual(factory.sessions[1].shutdownCount, 0)
+        XCTAssertEqual(factory.sessions[1].beginCount, 1)
+    }
+
+    @MainActor
+    func testBluetoothWarmExpiryRebuildsPreparedSession() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        let first = factory.sessions[0]
+        first.isBluetooth = true
+        try capture.start()
+        _ = capture.stop()
+
+        capture.handleWarmExpiration(generation: capture.generation)
+
+        XCTAssertEqual(first.shutdownCount, 1)
+        XCTAssertEqual(first.pauseCount, 0)
+        XCTAssertEqual(factory.sessions.count, 2)
+        try capture.start()
+        XCTAssertEqual(factory.sessions[1].startCount, 1)
+        XCTAssertEqual(factory.sessions.count, 2)
+    }
+
+    @MainActor
+    func testWiredWarmExpiryPausesWithoutRebuild() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        try capture.start()
+        _ = capture.stop()
+
+        capture.handleWarmExpiration(generation: capture.generation)
+
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].pauseCount, 1)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+    }
+
+    func testTapFormatRequiresMatchingHardwareRate() throws {
+        let hardware48 = try XCTUnwrap(AVAudioFormat(
+            standardFormatWithSampleRate: 48_000, channels: 1
+        ))
+        let output24 = try XCTUnwrap(AVAudioFormat(
+            standardFormatWithSampleRate: 24_000, channels: 1
+        ))
+        let output48 = try XCTUnwrap(AVAudioFormat(
+            standardFormatWithSampleRate: 48_000, channels: 2
+        ))
+
+        XCTAssertNil(Recorder.tapFormat(hardware: hardware48, output: output24))
+        XCTAssertEqual(
+            Recorder.tapFormat(hardware: hardware48, output: output48),
+            output48
         )
     }
 
@@ -348,15 +632,63 @@ final class RecorderTests: XCTestCase {
     }
 
     @MainActor
-    func testDeviceChangeFromIdleOnlyChangesNextRequest() throws {
+    func testDeviceChangePreparesStoppedSessionForNextPress() throws {
         let factory = FakeRecordingSessionFactory()
         let capture = makeCapture(factory: factory)
 
         capture.setPreferredDevice(uid: "idle-mic")
 
-        XCTAssertTrue(factory.sessions.isEmpty)
-        try capture.start()
         XCTAssertEqual(factory.requestedUIDs, ["idle-mic"])
+        XCTAssertEqual(factory.sessions[0].startCount, 0)
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].startCount, 1)
+        XCTAssertEqual(factory.sessions[0].beginCount, 1)
+    }
+
+    @MainActor
+    func testPreparedStartFailureFallsBackToColdBuild() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        let prepared = factory.sessions[0]
+        prepared.startFailure = TestFailure.startup
+
+        try capture.start()
+
+        XCTAssertEqual(prepared.shutdownCount, 1)
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[1].beginCount, 1)
+    }
+
+    @MainActor
+    func testStalePreparedSessionIsReplacedOnPress() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        let prepared = factory.sessions[0]
+        prepared.isCurrent = false
+
+        try capture.start()
+
+        XCTAssertEqual(prepared.startCount, 0)
+        XCTAssertEqual(prepared.shutdownCount, 1)
+        XCTAssertEqual(factory.sessions[1].beginCount, 1)
+    }
+
+    @MainActor
+    func testPreparedFailureLeavesColdStartAvailable() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .microphonePermissionDenied
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        XCTAssertTrue(factory.sessions.isEmpty)
+
+        factory.failure = nil
+        try capture.start()
+
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].beginCount, 1)
     }
 
     @MainActor
@@ -529,18 +861,21 @@ final class RecorderTests: XCTestCase {
     }
 
     @MainActor
-    func testMatchingWarmExpirationReleasesSession() throws {
+    func testMatchingWarmExpirationStopsButKeepsSession() throws {
         let factory = FakeRecordingSessionFactory()
         let capture = makeCapture(factory: factory)
         try capture.start()
         _ = capture.stop()
         let session = factory.sessions[0]
-        let warmGeneration = capture.generation
 
-        capture.handleWarmExpiration(generation: warmGeneration)
+        capture.handleWarmExpiration(generation: capture.generation)
 
-        XCTAssertEqual(session.shutdownCount, 1)
+        XCTAssertEqual(session.pauseCount, 1)
+        XCTAssertEqual(session.shutdownCount, 0)
         XCTAssertTrue(capture.stop().isEmpty)
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(session.startCount, 2)
     }
 
     @MainActor
@@ -955,4 +1290,280 @@ final class RecorderTests: XCTestCase {
         XCTAssertEqual(receivedLevels, [0.42])
     }
 
+    @MainActor
+    func testPrepareBuildsThroughExecutor() {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        let capture = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor
+        )
+
+        capture.prepare()
+        capture.prepare()
+        XCTAssertEqual(factory.sessions.count, 0)
+        XCTAssertEqual(executor.pending.count, 1)
+
+        executor.runAll()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+    }
+
+    @MainActor
+    func testDeinitRetiresSessionThroughExecutor() {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        var capture: Recorder? = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor
+        )
+        capture?.prepare()
+        executor.runAll()
+        let prepared = factory.sessions[0]
+
+        capture = nil
+        XCTAssertEqual(prepared.shutdownCount, 0)
+        executor.runAll()
+        XCTAssertEqual(prepared.shutdownCount, 1)
+    }
+
+    @MainActor
+    func testBuildDeliveredAfterDeinitShutsSessionDown() {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        var capture: Recorder? = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor
+        )
+        capture?.prepare()
+        capture = nil
+
+        executor.runAll()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 1)
+    }
+
+    @MainActor
+    func testPressDuringPendingBuildBuildsColdAndShutsDownLateResult()
+        throws {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        let capture = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor
+        )
+
+        capture.prepare()
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 1)
+        let cold = factory.sessions[0]
+        XCTAssertEqual(cold.beginCount, 1)
+
+        executor.runAll()
+        XCTAssertEqual(factory.sessions.count, 2)
+        let late = factory.sessions[1]
+        XCTAssertEqual(late.shutdownCount, 1)
+        XCTAssertEqual(late.startCount, 0)
+        XCTAssertEqual(cold.shutdownCount, 0)
+
+        capture.stop()
+        try capture.start()
+        XCTAssertEqual(cold.beginCount, 2)
+        XCTAssertEqual(factory.sessions.count, 2)
+    }
+
+    @MainActor
+    func testRapidDeviceChangesAdoptOnlyNewestBuild() throws {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        let capture = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor
+        )
+
+        capture.setPreferredDevice(uid: "a")
+        capture.setPreferredDevice(uid: "b")
+        executor.runAll()
+
+        XCTAssertEqual(factory.requestedUIDs, ["a", "b"])
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 1)
+        XCTAssertEqual(factory.sessions[1].shutdownCount, 0)
+
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[1].startCount, 1)
+        XCTAssertEqual(factory.sessions[1].beginCount, 1)
+    }
+
+    @MainActor
+    func testRetiredSessionShutsDownOnExecutor() throws {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        let capture = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor
+        )
+        capture.prepare()
+        executor.runAll()
+        let prepared = factory.sessions[0]
+
+        capture.setPreferredDevice(uid: "b")
+        XCTAssertEqual(prepared.shutdownCount, 0)
+        executor.runAll()
+        XCTAssertEqual(prepared.shutdownCount, 1)
+        XCTAssertEqual(factory.sessions.count, 2)
+    }
+
+    @MainActor
+    func testLevelHandlerSetAfterPrepareReachesPreparedSession() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        var received: [Float] = []
+        capture.onLevel = { received.append($0) }
+        try capture.start()
+
+        XCTAssertEqual(factory.sessions.count, 1)
+        factory.sessions[0].levelHandler?(0.3)
+        XCTAssertEqual(received, [0.3])
+    }
+
+    @MainActor
+    func testColdBuildRunsAfterQueuedRetireShutdown() throws {
+        let factory = FakeRecordingSessionFactory()
+        let executor = DeferredExecutor()
+        let capture = makeCapture(
+            factory: factory,
+            buildExecutor: executor.executor,
+            buildSync: { work in
+                executor.runAll()
+                return try work()
+            }
+        )
+        capture.prepare()
+        executor.runAll()
+        let prepared = factory.sessions[0]
+        prepared.isCurrent = false
+        var shutdownsAtColdBuild: [Int] = []
+        factory.onMake = { shutdownsAtColdBuild.append(prepared.shutdownCount) }
+
+        try capture.start()
+
+        XCTAssertEqual(shutdownsAtColdBuild, [1])
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[1].beginCount, 1)
+    }
+
+    @MainActor
+    func testStalePreparedSessionIsRebuiltOnceAtAdoption() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.nextIsStale = true
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 1)
+        // Still stale after the retry: adopted, the press goes cold.
+        XCTAssertEqual(factory.sessions[1].shutdownCount, 0)
+        factory.nextIsStale = false
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 3)
+        XCTAssertEqual(factory.sessions[1].startCount, 0)
+        XCTAssertEqual(factory.sessions[1].shutdownCount, 1)
+        XCTAssertEqual(factory.sessions[2].beginCount, 1)
+    }
+
+    @MainActor
+    func testStaleAtAdoptionRetriesAndAdoptsFreshBuild() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.nextIsStale = true
+        factory.onMake = {
+            if factory.requestedUIDs.count == 2 { factory.nextIsStale = false }
+        }
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 1)
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[1].startCount, 1)
+    }
+
+    @MainActor
+    func testFirstBufferDeadlineCoversTwoLowRateBuffers() {
+        XCTAssertEqual(
+            Recorder.firstBufferDeadline(tapFrames: 4096, sampleRate: 48_000),
+            Fixed.micFirstBufferTimeout
+        )
+        XCTAssertEqual(
+            Recorder.firstBufferDeadline(tapFrames: 4096, sampleRate: 8_000),
+            1.024,
+            accuracy: 1e-9
+        )
+        XCTAssertEqual(
+            Recorder.firstBufferDeadline(tapFrames: 4096, sampleRate: 0),
+            Fixed.micFirstBufferTimeout
+        )
+    }
+
+    @MainActor
+    func testSilenceCheckUsesSessionDeadline() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+        factory.sessions[0].firstBufferDeadline = 1.024
+        try capture.start()
+        XCTAssertEqual(checks.pending.map(\.0), [1.024])
+    }
+
+    @MainActor
+    func testUnstableFormatKeepsWatcherAndOtherErrorsRemoveIt() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .inputFormatUnstable
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            deviceWatcher: devices.watcher
+        )
+        capture.prepare()
+        XCTAssertEqual(devices.activeCount, 1)
+
+        factory.failure = .converterCreationFailed
+        devices.handlers[0]()
+        XCTAssertEqual(factory.requestedUIDs.count, 2)
+        XCTAssertEqual(devices.activeCount, 0)
+    }
+
+    func testWarmWindowUsesBluetoothWindowForBluetoothSessions() {
+        let bluetooth = FakeRecordingSession()
+        bluetooth.isBluetooth = true
+        let wired = FakeRecordingSession()
+
+        XCTAssertEqual(
+            Recorder.warmWindow(for: bluetooth),
+            Fixed.micWarmWindowBluetooth
+        )
+        XCTAssertEqual(Recorder.warmWindow(for: wired), Fixed.micWarmWindow)
+        XCTAssertEqual(Recorder.warmWindow(for: nil), Fixed.micWarmWindow)
+    }
+
+}
+
+/// Holds build work until the test runs it, simulating a slow build.
+private final class DeferredExecutor {
+    var pending: [@Sendable () -> Void] = []
+
+    var executor: RecordingBuildExecutor {
+        { [self] work in pending.append(work) }
+    }
+
+    func runAll() {
+        while !pending.isEmpty {
+            pending.removeFirst()()
+        }
+    }
 }

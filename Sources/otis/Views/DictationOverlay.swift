@@ -66,7 +66,11 @@ final class DictationOverlay {
     private var observerTokens: [NSObjectProtocol] = []
     private var stopped = false
 
-    init() {
+    private let appCenter: NotificationCenter
+    private var screenToken: NSObjectProtocol?
+
+    init(appCenter: NotificationCenter = .default) {
+        self.appCenter = appCenter
         let center = NSWorkspace.shared.notificationCenter
         observerTokens = [
             center.addObserver(
@@ -88,12 +92,25 @@ final class DictationOverlay {
                 }
             },
         ]
+        // An unplugged display strands the panel off-screen; show() only
+        // repositions content inside an existing panel, never its frame,
+        // so recreate it like after wake.
+        screenToken = appCenter.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.screenParametersChanged()
+            }
+        }
     }
 
     deinit {
         let tokens = observerTokens
         let center = NSWorkspace.shared.notificationCenter
         tokens.forEach { center.removeObserver($0) }
+        if let screenToken { appCenter.removeObserver(screenToken) }
     }
 
     func stop() {
@@ -103,6 +120,8 @@ final class DictationOverlay {
         let center = NSWorkspace.shared.notificationCenter
         observerTokens.forEach { center.removeObserver($0) }
         observerTokens.removeAll()
+        if let screenToken { appCenter.removeObserver(screenToken) }
+        screenToken = nil
     }
 
     private func lifecycleNotification() {
@@ -111,6 +130,33 @@ final class DictationOverlay {
         if !isWorkActive {
             invalidatePanel()
         }
+    }
+
+    private func screenParametersChanged() {
+        guard !stopped else { return }
+        lifecycleNotification()
+        if isWorkActive { reframeActivePanel() }
+    }
+
+    /// Active work cannot be torn down, so move the live panel onto the
+    /// current screen; the pending invalidation still recreates it later.
+    private func reframeActivePanel() {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+            return
+        }
+        window?.setFrame(screen.frame, display: false)
+        applyIslandGeometry(on: screen)
+        // A dart in flight owns its position; only the resting pill re-centers.
+        if model.state == .recording {
+            model.position = Self.restingPosition(on: screen)
+        }
+        syncPillWindow(on: screen)
+    }
+
+    private func applyIslandGeometry(on screen: NSScreen) {
+        let geometry = Self.islandGeometry(on: screen)
+        model.wingGap = geometry.wingGap
+        model.wingHeight = geometry.leftWing.height
     }
 
     private var isWorkActive: Bool {
@@ -142,6 +188,8 @@ final class DictationOverlay {
             && (pendingInvalidation
                 || now - lastUseUptime >= Self.inactivityThreshold) {
             invalidatePanel()
+        } else if pendingInvalidation {
+            reframeActivePanel()
         }
         lastUseUptime = now
         generation += 1
@@ -166,9 +214,7 @@ final class DictationOverlay {
             model.state = .hidden
             model.faded = false
         }
-        let geometry = Self.islandGeometry(on: screen)
-        model.wingGap = geometry.wingGap
-        model.wingHeight = geometry.leftWing.height
+        applyIslandGeometry(on: screen)
         if !window.isVisible {
             model.position = Self.restingPosition(on: screen)
             window.orderFrontRegardless()
@@ -294,8 +340,19 @@ final class DictationOverlay {
         pillWindow?.frame
     }
 
+    private(set) var pillPanelCreations = 0
+
     var isInvalidationPending: Bool {
         pendingInvalidation
+    }
+
+    var mainPanelFrame: NSRect? {
+        window?.frame
+    }
+
+    /// Simulates a stale panel left by a display change.
+    func setMainPanelFrameForTesting(_ frame: NSRect) {
+        window?.setFrame(frame, display: false)
     }
 
     /// Wave beat, condense, dart, all overlapping the transcription so the
@@ -501,6 +558,7 @@ final class DictationOverlay {
         panel.contentView = view
 
         pillWindow = panel
+        pillPanelCreations += 1
     }
 
     static func islandGeometry(
@@ -605,16 +663,17 @@ final class OverlayModel: ObservableObject {
         levels = Array(repeating: 0, count: Self.barCount)
     }
 
+    // Mode and onDismiss are owned by the controller and set once, so
+    // recovery must keep them or the pill shows the wrong mode and its
+    // dismiss click goes nowhere.
     func resetForRecovery() {
         state = .hidden
-        mode = .command
         isToggle = false
         faded = false
         wingGap = 0
         wingHeight = 24
         position = .zero
         resetLevels()
-        onDismiss = nil
     }
 }
 
