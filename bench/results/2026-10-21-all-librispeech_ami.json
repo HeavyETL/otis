@@ -1,0 +1,280 @@
+{
+ "sets": [
+  "librispeech",
+  "ami"
+ ],
+ "baseline": "parakeet-tdt-0.6b-v3-bf16",
+ "models": [
+  {
+   "id": "parakeet-tdt-0.6b-v3-bf16",
+   "label": "Parakeet TDT 0.6B v3 (BF16)",
+   "catalog": true,
+   "engine": "parakeet",
+   "family": "parakeet",
+   "size_bytes": 1254428468,
+   "bark_bytes": null,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 2.2080471050049066,
+    "ami": 7.126436781609195
+   },
+   "ci": {
+    "librispeech": [
+     1.4384590519176548,
+     3.1056339263782147
+    ],
+    "ami": [
+     4.830891360028,
+     9.953729889391655
+    ]
+   },
+   "p50_ms": 37.14907169342041,
+   "peak_mlx_gb": 2.04212921,
+   "max_rss_gb": 1.497088
+  },
+  {
+   "id": "whisper-base.en",
+   "label": "Whisper Base (English)",
+   "catalog": true,
+   "engine": "whisper",
+   "family": "whisper",
+   "size_bytes": 143676085,
+   "bark_bytes": null,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 4.661432777232581,
+    "ami": 15.977011494252874
+   },
+   "ci": {
+    "librispeech": [
+     3.3418995950395605,
+     6.106499165322694
+    ],
+    "ami": [
+     11.954221973452745,
+     20.500739276715798
+    ]
+   },
+   "p50_ms": 65.36805629730225,
+   "peak_mlx_gb": 0.719334796,
+   "max_rss_gb": 0.273235968
+  },
+  {
+   "id": "cohere-transcribe-8bit",
+   "label": "Cohere Transcribe (8-bit)",
+   "catalog": true,
+   "engine": "cohereTranscribe",
+   "family": "cohereTranscribe",
+   "size_bytes": 2418577135,
+   "bark_bytes": null,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 1.422963689892051,
+    "ami": 7.126436781609195
+   },
+   "ci": {
+    "librispeech": [
+     0.7529837394691549,
+     2.2246973608459046
+    ],
+    "ami": [
+     4.643213823224431,
+     10.204143625858604
+    ]
+   },
+   "p50_ms": 111.05597019195557,
+   "peak_mlx_gb": 3.301960029,
+   "max_rss_gb": 2.52452864
+  },
+  {
+   "id": "whisper-small.en",
+   "label": "Whisper Small (English)",
+   "catalog": true,
+   "engine": "whisper",
+   "family": "whisper",
+   "size_bytes": 481214236,
+   "bark_bytes": null,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 3.042198233562316,
+    "ami": 14.022988505747128
+   },
+   "ci": {
+    "librispeech": [
+     1.9740174299384827,
+     4.207445852053449
+    ],
+    "ami": [
+     10.457496700603318,
+     18.073773759546285
+    ]
+   },
+   "p50_ms": 145.03204822540283,
+   "peak_mlx_gb": 1.642994012,
+   "max_rss_gb": 0.634863616
+  },
+  {
+   "id": "whisper-large-v3-turbo",
+   "label": "Whisper Large v3 Turbo",
+   "catalog": true,
+   "engine": "whisper",
+   "family": "whisper",
+   "size_bytes": 1613977880,
+   "bark_bytes": null,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 3.140333660451423,
+    "ami": 14.25287356321839
+   },
+   "ci": {
+    "librispeech": [
+     1.6551464869069226,
+     5.088282510189256
+    ],
+    "ami": [
+     10.549180327868852,
+     18.331467720985287
+    ]
+   },
+   "p50_ms": 295.8660125732422,
+   "peak_mlx_gb": 3.09134753,
+   "max_rss_gb": 1.776287744
+  },
+  {
+   "id": "cohere-transcribe-4bit",
+   "label": "Cohere Transcribe (4-bit)",
+   "catalog": true,
+   "engine": "cohereTranscribe",
+   "family": "cohereTranscribe",
+   "size_bytes": 1505659346,
+   "bark_bytes": null,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 1.3738959764474974,
+    "ami": 6.896551724137931
+   },
+   "ci": {
+    "librispeech": [
+     0.705202646539602,
+     2.1739399084441957
+    ],
+    "ami": [
+     4.5713434529720525,
+     9.756171025565676
+    ]
+   },
+   "p50_ms": 100.87406635284424,
+   "peak_mlx_gb": 2.389043549,
+   "max_rss_gb": 1.609138176
+  },
+  {
+   "id": "bark-fp16",
+   "label": "Bark 3.0 fp16",
+   "catalog": false,
+   "engine": "parakeet",
+   "family": "bark",
+   "size_bytes": 1254929233,
+   "bark_bytes": 163398645,
+   "pad_s": 0.25,
+   "wer": {
+    "librispeech": 2.6987242394504416,
+    "ami": 6.666666666666667
+   },
+   "ci": {
+    "librispeech": [
+     1.7793511002705695,
+     3.664429208298202
+    ],
+    "ami": [
+     4.25252026558259,
+     9.55728167753484
+    ]
+   },
+   "p50_ms": 38.414955139160156,
+   "peak_mlx_gb": 2.54993716,
+   "max_rss_gb": 1.50192128
+  },
+  {
+   "id": "bark-4bit",
+   "label": "Bark 3.0 4bit",
+   "catalog": false,
+   "engine": "parakeet",
+   "family": "bark",
+   "size_bytes": 472647174,
+   "bark_bytes": 163398645,
+   "pad_s": 0.25,
+   "wer": {
+    "librispeech": 3.23846908734053,
+    "ami": 8.275862068965518
+   },
+   "ci": {
+    "librispeech": [
+     2.280438482947622,
+     4.271476032273375
+    ],
+    "ami": [
+     5.366895519995725,
+     11.784521415528282
+    ]
+   },
+   "p50_ms": 32.22393989562988,
+   "peak_mlx_gb": 1.098557006,
+   "max_rss_gb": 0.725057536
+  },
+  {
+   "id": "clean-fp16",
+   "label": "Bark 3.0 Clean fp16",
+   "catalog": false,
+   "engine": "parakeet",
+   "family": "clean",
+   "size_bytes": 1254929233,
+   "bark_bytes": 179458613,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 2.4043179587831207,
+    "ami": 13.448275862068964
+   },
+   "ci": {
+    "librispeech": [
+     1.5744268751526522,
+     3.297277700600864
+    ],
+    "ami": [
+     9.834177333252866,
+     17.62404536553525
+    ]
+   },
+   "p50_ms": 39.057016372680664,
+   "peak_mlx_gb": 2.54993716,
+   "max_rss_gb": 1.501773824
+  },
+  {
+   "id": "clean-4bit",
+   "label": "Bark 3.0 Clean 4bit",
+   "catalog": false,
+   "engine": "parakeet",
+   "family": "clean",
+   "size_bytes": 472647174,
+   "bark_bytes": 179458613,
+   "pad_s": 0,
+   "wer": {
+    "librispeech": 2.747791952894995,
+    "ami": 11.724137931034482
+   },
+   "ci": {
+    "librispeech": [
+     1.789262010144164,
+     3.7897928246589183
+    ],
+    "ami": [
+     8.423316457264063,
+     15.691919640461743
+    ]
+   },
+   "p50_ms": 32.60207176208496,
+   "peak_mlx_gb": 1.091397198,
+   "max_rss_gb": 0.721338368
+  }
+ ],
+ "failed": {}
+}

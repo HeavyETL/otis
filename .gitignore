@@ -15,3 +15,9 @@ phil/
 otis-releases/
 plans/
 docs/
+
+# benchmark cache and runner build output
+bench/.cache/
+bench/runner/.build/
+bench/runner/Package.resolved
+bench/__pycache__/
