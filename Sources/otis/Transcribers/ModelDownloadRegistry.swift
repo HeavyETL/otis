@@ -6,7 +6,8 @@ private enum ModelDownloadRegistryError: Error {
 
 /// Owns shared acquisition operations without retaining loaded models.
 actor ModelDownloadRegistry {
-    typealias Progress = @Sendable (String, Int64, Int64) -> Void
+    typealias Progress =
+        @Sendable (String, Int64, Int64, ModelDownloadStage) -> Void
     typealias Download =
         @Sendable (ModelSpec, MLXModelStore.DownloadProgress?) async throws ->
         Void
@@ -23,11 +24,14 @@ actor ModelDownloadRegistry {
             lock.unlock()
         }
 
-        func publish(id: String, done: Int64, total: Int64) {
+        func publish(
+            id: String, done: Int64, total: Int64,
+            stage: ModelDownloadStage
+        ) {
             lock.lock()
             let current = subscribers
             lock.unlock()
-            for subscriber in current { subscriber(id, done, total) }
+            for subscriber in current { subscriber(id, done, total, stage) }
         }
     }
 
@@ -44,9 +48,11 @@ actor ModelDownloadRegistry {
             self.relay = relay
         }
 
-        func receive(stageDone: Int64, stageTotal: Int64) {
+        func receive(
+            stageDone: Int64, stageTotal: Int64, stage: ModelDownloadStage
+        ) {
             guard stageTotal > 0 else {
-                relay.publish(id: id, done: 0, total: 0)
+                relay.publish(id: id, done: 0, total: 0, stage: stage)
                 return
             }
             lock.lock()
@@ -57,9 +63,9 @@ actor ModelDownloadRegistry {
             lock.unlock()
             let percent = Double(done) / Double(total) * 100
             if percent.rounded() >= 100 {
-                relay.publish(id: id, done: 0, total: 0)
+                relay.publish(id: id, done: 0, total: 0, stage: stage)
             } else {
-                relay.publish(id: id, done: done, total: total)
+                relay.publish(id: id, done: done, total: total, stage: stage)
             }
         }
 
@@ -69,7 +75,7 @@ actor ModelDownloadRegistry {
             stageDone = 0
             stageTotal = 0
             lock.unlock()
-            relay.publish(id: id, done: 0, total: 0)
+            relay.publish(id: id, done: 0, total: 0, stage: .downloading)
         }
 
         var done: Int64 {
@@ -149,11 +155,14 @@ actor ModelDownloadRegistry {
             artifactDownload == nil ? nil : ModelArtifacts.tokenizer(for: model)
         let aggregate = AggregateProgress(id: id, relay: relay)
         let task = Task { [download, relay] in
-            let progress: MLXModelStore.DownloadProgress = { _, done, total in
+            let progress: MLXModelStore.DownloadProgress = {
+                _, done, total, stage in
                 if artifactDownload == nil {
-                    relay.publish(id: id, done: done, total: total)
+                    relay.publish(
+                        id: id, done: done, total: total, stage: stage)
                 } else {
-                    aggregate.receive(stageDone: done, stageTotal: total)
+                    aggregate.receive(
+                        stageDone: done, stageTotal: total, stage: stage)
                 }
             }
             try await download(model, progress)
@@ -174,7 +183,7 @@ actor ModelDownloadRegistry {
                 Log.error(.model, "optional Silero VAD unavailable: \(detail)")
             }
             let done = aggregate.done
-            relay.publish(id: id, done: done, total: done)
+            relay.publish(id: id, done: done, total: done, stage: .downloading)
         }
         sessions[id] = Session(
             revision: model.revision, token: token, task: task, relay: relay,
@@ -197,8 +206,9 @@ actor ModelDownloadRegistry {
     ) async throws {
         if let session = artifactSessions[artifact.id] {
             if session.completed { return }
-            session.relay.add { _, done, total in
-                aggregate.receive(stageDone: done, stageTotal: total)
+            session.relay.add { _, done, total, stage in
+                aggregate.receive(
+                    stageDone: done, stageTotal: total, stage: stage)
             }
             do { try await session.task.value } catch {
                 removeFailedArtifactSession(
@@ -210,13 +220,13 @@ actor ModelDownloadRegistry {
 
         let token = UUID()
         let relay = ProgressRelay()
-        relay.add { _, done, total in
-            aggregate.receive(stageDone: done, stageTotal: total)
+        relay.add { _, done, total, stage in
+            aggregate.receive(stageDone: done, stageTotal: total, stage: stage)
         }
         let task = Task {
             let progress: MLXModelStore.DownloadProgress = {
-                file, done, total in
-                relay.publish(id: file, done: done, total: total)
+                file, done, total, stage in
+                relay.publish(id: file, done: done, total: total, stage: stage)
             }
             try await download(artifact, progress)
         }

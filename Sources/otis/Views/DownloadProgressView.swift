@@ -35,7 +35,8 @@ final class DownloadsContainerView: NSView {
             child.update(
                 name: name(entry.modelID), file: entry.download.file,
                 done: entry.download.completedBytes,
-                total: entry.download.totalBytes
+                total: entry.download.totalBytes,
+                stage: entry.download.stage
             )
             child.frame.origin = NSPoint(
                 x: 0,
@@ -80,7 +81,18 @@ final class DownloadProgressView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(name: String, file: String, done: Int64, total: Int64) {
+    func update(
+        name: String, file: String, done: Int64, total: Int64,
+        stage: ModelDownloadStage = .downloading
+    ) {
+        if stage == .unpacking {
+            showUnpacking(name: name)
+            return
+        }
+        if bar.isIndeterminate {
+            bar.stopAnimation(nil)
+            bar.isIndeterminate = false
+        }
         let now = Date()
         if let lastAt, done >= lastBytes {
             let dt = now.timeIntervalSince(lastAt)
@@ -100,5 +112,22 @@ final class DownloadProgressView: NSView {
             smoothedSpeed / 1_000_000
         )
         bar.doubleValue = total > 0 ? Double(done) / Double(total) : 0
+    }
+
+    private func showUnpacking(name: String) {
+        // Unpack events carry no bytes; feeding them to the smoother
+        // would drag the speed toward zero for the next download.
+        lastAt = nil
+        lastBytes = 0
+        smoothedSpeed = 0
+        titleLabel.stringValue = "Unpacking \(name)"
+        fileLabel.stringValue = ""
+        label.stringValue = "Preparing weights…"
+        guard !bar.isIndeterminate else { return }
+        bar.isIndeterminate = true
+        // Menus track in a modal run loop; threaded animation keeps the
+        // bar moving while the menu is open.
+        bar.usesThreadedAnimation = true
+        bar.startAnimation(nil)
     }
 }

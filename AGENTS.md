@@ -23,7 +23,8 @@ prompts use the name **Otis Staging**.
 - **Tap to toggle:** a short tap starts hands-free recording. Pauses split
   speech into transcribed segments; tap again to finish recording.
 - **Switch mode:** hold the recording key and press the mode-switch key
-  (default `5`) to cycle Verbatim, Dictation, and Command.
+  (default `5`) to cycle Verbatim, Dictation, and Command. Verbatim is
+  skipped while Underdog Bark 3.0 Clean is the active model.
 
 The default recording key is the microphone key. Choose Fn (Globe), a
 custom key, or a middle/side mouse button in **Settings → Shortcuts**. A
@@ -38,6 +39,10 @@ at login. Modes are:
 | Verbatim | Inserts the transcript without voice-command interpretation. |
 | Dictation | Preserves dictated text and recognizes send/stop commands. |
 | Command (default) | Also replaces symbol words, lowercases the initial letter, and removes a final period. |
+
+Bark Clean removes filler words, so Verbatim is hidden in the menu, settings
+and mode cycle while it is active. Activating it in Verbatim switches the
+mode to Dictation; nothing switches back automatically.
 
 A trailing “send” presses Return after successful insertion in Dictation or
 Command mode. A standalone “stop”, “escape”, or “cancel” presses Escape in
@@ -65,6 +70,7 @@ The current catalog includes:
 | Parakeet TDT 0.6B v3 (BF16) | Multilingual |
 | Cohere Transcribe (8-bit) | English |
 | Cohere Transcribe (4-bit) | English |
+| Underdog Bark 3.0 Clean (4-bit) | English (drops fillers; no Verbatim mode) |
 
 Whisper Base is the launch fallback when no saved selection exists. Setup
 suggests Whisper Base below 16 GiB of physical memory, Parakeet from 16 to

@@ -9,7 +9,8 @@ final class ModelLifecycle {
             ModelSpec,
             file: String,
             done: Int64,
-            total: Int64
+            total: Int64,
+            stage: ModelDownloadStage
         )
         case failed(ModelSpec, String)
     }
@@ -206,14 +207,15 @@ final class ModelLifecycle {
             do {
                 try await registry.ensureDownloaded(
                     model,
-                    onProgress: { [weak self] id, done, total in
+                    onProgress: { [weak self] id, done, total, stage in
                         guard let self else { return }
                         Task { @MainActor in
                             self.handleProgress(
                                 id: id,
                                 token: token,
                                 done: done,
-                                total: total
+                                total: total,
+                                stage: stage
                             )
                         }
                     }
@@ -234,7 +236,8 @@ final class ModelLifecycle {
         id: String,
         token: UUID,
         done: Int64,
-        total: Int64
+        total: Int64,
+        stage: ModelDownloadStage
     ) {
         guard attempts[id]?.token == token,
             active?.model.id != id,
@@ -244,7 +247,8 @@ final class ModelLifecycle {
         downloads[id] = .init(
             file: "model",
             completedBytes: done,
-            totalBytes: total
+            totalBytes: total,
+            stage: stage
         )
         publish()
         guard runtimeActivationEnabled,
@@ -255,7 +259,8 @@ final class ModelLifecycle {
             model,
             file: "model",
             done: done,
-            total: total
+            total: total,
+            stage: stage
         )
     }
 

@@ -25,11 +25,25 @@ enum DictationMode: String, CaseIterable {
         }
     }
 
-    var next: DictationMode {
-        switch self {
-        case .verbatim: return .dictation
-        case .dictation: return .command
-        case .command: return .verbatim
+    /// Modes offered for a model; Verbatim needs a model that
+    /// keeps filler words.
+    static func available(
+        supportsVerbatim: Bool
+    ) -> [DictationMode] {
+        supportsVerbatim ? allCases : allCases.filter { $0 != .verbatim }
+    }
+
+    func next(supportsVerbatim: Bool = true) -> DictationMode {
+        let modes = Self.available(supportsVerbatim: supportsVerbatim)
+        guard let index = modes.firstIndex(of: self) else {
+            return modes[0]
         }
+        return modes[(index + 1) % modes.count]
+    }
+
+    /// The mode to use once a model is active; Verbatim falls
+    /// back to Dictation when the model cannot honor it.
+    func resolved(supportsVerbatim: Bool) -> DictationMode {
+        self == .verbatim && !supportsVerbatim ? .dictation : self
     }
 }

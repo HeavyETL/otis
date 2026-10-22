@@ -12,7 +12,8 @@ enum DaemonState: Equatable {
     case transcribing
     case loadingModel(String)
     case downloading(
-        String, file: String, done: Int64, total: Int64
+        String, file: String, done: Int64, total: Int64,
+        stage: ModelDownloadStage
     )
     case downloadFailed(String)
     case permissionLost(Permission)

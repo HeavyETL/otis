@@ -35,7 +35,7 @@ final class MLXModelStoreDownloadTests: XCTestCase {
         let second = Task {
             try await registry.ensureDownloaded(
                 model,
-                onProgress: { _, _, _ in }
+                onProgress: { _, _, _, _ in }
             )
             secondCompleted.fulfill()
         }
@@ -113,17 +113,17 @@ final class MLXModelStoreDownloadTests: XCTestCase {
         let secondProgress = LockedInt()
         let registry = ModelDownloadRegistry(
             download: { model, progress in
-                progress?(model.id, 1, 2)
+                progress?(model.id, 1, 2, .downloading)
                 reached.fulfill()
                 await release.wait()
-                progress?(model.id, 2, 2)
+                progress?(model.id, 2, 2, .downloading)
             },
             onSubscriberAdded: { _ in subscriberAdded.fulfill() }
         )
         let first = Task {
             try await registry.ensureDownloaded(
                 model
-            ) { _, _, _ in
+            ) { _, _, _, _ in
                 firstProgress.increment()
             }
         }
@@ -132,7 +132,7 @@ final class MLXModelStoreDownloadTests: XCTestCase {
         let second = Task {
             try await registry.ensureDownloaded(
                 model
-            ) { _, _, _ in
+            ) { _, _, _, _ in
                 secondProgress.increment()
             }
         }
@@ -262,20 +262,20 @@ final class MLXModelStoreDownloadTests: XCTestCase {
             let attempt = calls.incrementAndGet()
             closures.store(progress, for: attempt)
             if attempt == 1 {
-                progress?(model.id, 1, 2)
+                progress?(model.id, 1, 2, .downloading)
                 firstStarted.fulfill()
                 await firstRelease.wait()
                 throw TestError.failed
             }
             secondStarted.fulfill()
             await secondRelease.wait()
-            progress?(model.id, 2, 2)
+            progress?(model.id, 2, 2, .downloading)
         }
 
         let first = Task {
             try await registry.ensureDownloaded(
                 model
-            ) { _, _, _ in
+            ) { _, _, _, _ in
                 firstProgress.increment()
             }
         }
@@ -293,7 +293,7 @@ final class MLXModelStoreDownloadTests: XCTestCase {
         let second = Task {
             try await registry.ensureDownloaded(
                 model
-            ) { _, _, _ in
+            ) { _, _, _, _ in
                 secondProgress.increment()
             }
         }
@@ -319,16 +319,16 @@ final class MLXModelStoreDownloadTests: XCTestCase {
         let started = expectation(description: "download started")
         let release = ReleaseGate()
         let registry = ModelDownloadRegistry { model, progress in
-            progress?(model.id, 1, 2)
+            progress?(model.id, 1, 2, .downloading)
             started.fulfill()
             await release.wait()
-            progress?(model.id, 2, 2)
+            progress?(model.id, 2, 2, .downloading)
         }
         let progress = LockedInt()
         let operation = Task {
             try await registry.ensureDownloaded(
                 model
-            ) { _, _, _ in
+            ) { _, _, _, _ in
                 progress.increment()
             }
         }
@@ -341,7 +341,7 @@ final class MLXModelStoreDownloadTests: XCTestCase {
         let laterProgress = LockedInt()
         try await registry.ensureDownloaded(
             model
-        ) { _, _, _ in
+        ) { _, _, _, _ in
             laterProgress.increment()
         }
         XCTAssertEqual(laterProgress.value, 0)
@@ -364,7 +364,8 @@ final class MLXModelStoreDownloadTests: XCTestCase {
             languages: model.languages,
             curatedTier: model.curatedTier,
             license: model.license,
-            validation: model.validation
+            validation: model.validation,
+            supportsVerbatim: model.supportsVerbatim
         )
     }
 
@@ -477,7 +478,7 @@ private final class LockedInt: @unchecked Sendable {
 }
 
 private final class LockedProgressClosures: @unchecked Sendable {
-    typealias Progress = @Sendable (String, Int64, Int64) -> Void
+    typealias Progress = MLXModelStore.DownloadProgress
 
     private let lock = NSLock()
     private var storage: [Int: Progress] = [:]
@@ -490,6 +491,6 @@ private final class LockedProgressClosures: @unchecked Sendable {
 
     func invoke(attempt: Int, modelID: String) {
         let progress = lock.withLock { storage[attempt] }
-        progress?(modelID, 99, 100)
+        progress?(modelID, 99, 100, .downloading)
     }
 }

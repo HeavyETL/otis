@@ -81,7 +81,7 @@ final class ModelSelectionLifecycleTests: XCTestCase {
             ready: [b.id],
             download: { model, progress in
                 guard model.id == b.id else { return }
-                progress?("model.safetensors", 50, 100)
+                progress?("model.safetensors", 50, 100, .downloading)
                 await bDownload.reached()
             }
         )
@@ -103,6 +103,43 @@ final class ModelSelectionLifecycleTests: XCTestCase {
         await bDownload.open()
         await waitForActive(lifecycle, modelID: b.id)
         XCTAssertTrue(lifecycle.snapshot.readyModelIDs.contains(b.id))
+        XCTAssertNil(lifecycle.snapshot.downloads[b.id])
+    }
+
+    func testUnpackingProgressSurfacesUnpackingStage() async throws {
+        let a = try XCTUnwrap(Registry.find("whisper-base.en"))
+        let b = try XCTUnwrap(Registry.find("whisper-small.en"))
+        let bDownload = AsyncGate()
+        let lifecycle = makeLifecycle(
+            launch: a,
+            download: { model, progress in
+                guard model.id == b.id else { return }
+                progress?("Unpacking…", 0, 0, .unpacking)
+                await bDownload.reached()
+            }
+        )
+        try await activateLaunch(lifecycle, expected: a)
+        var phases: [ModelLifecycle.Phase] = []
+        lifecycle.onPhase = { phases.append($0) }
+
+        lifecycle.select(b)
+        await waitForGate(bDownload)
+        await waitForStage(.unpacking, in: lifecycle, modelID: b.id)
+
+        let download = try XCTUnwrap(lifecycle.snapshot.downloads[b.id])
+        XCTAssertEqual(download.stage, .unpacking)
+        XCTAssertEqual(MenuBar.downloadStatus(download), "Unpacking…")
+        XCTAssertEqual(
+            PreferencesModel.modelStatus(for: b, in: lifecycle.snapshot),
+            "Unpacking…"
+        )
+        guard case .downloading(_, _, _, _, let stage)? = phases.last else {
+            return XCTFail("expected downloading phase, got \(phases)")
+        }
+        XCTAssertEqual(stage, .unpacking)
+
+        await bDownload.open()
+        await waitForActive(lifecycle, modelID: b.id)
         XCTAssertNil(lifecycle.snapshot.downloads[b.id])
     }
 
@@ -247,6 +284,22 @@ final class ModelSelectionLifecycleTests: XCTestCase {
             progressObserved.fulfill()
         }
         await fulfillment(of: [progressObserved], timeout: 1)
+        lifecycle.onSnapshot = nil
+    }
+
+    private func waitForStage(
+        _ stage: ModelDownloadStage,
+        in lifecycle: ModelLifecycle,
+        modelID: String
+    ) async {
+        let observed = expectation(description: "stage \(stage)")
+        observed.assertForOverFulfill = false
+        lifecycle.onSnapshot = { snapshot in
+            if snapshot.downloads[modelID]?.stage == stage {
+                observed.fulfill()
+            }
+        }
+        await fulfillment(of: [observed], timeout: 1)
         lifecycle.onSnapshot = nil
     }
 

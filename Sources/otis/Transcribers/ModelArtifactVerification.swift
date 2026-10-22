@@ -17,12 +17,28 @@ enum ModelArtifactVerification {
         let repository: String
         let revision: String
         let files: [ModelArtifact.File]
+        let unpack: ModelArtifact.Unpack?
+        /// Sizes of the unpacked output, so a missing or truncated output
+        /// directory fails readiness without rehashing it.
+        var derived: [DerivedFile]?
 
         init(_ artifact: ModelArtifact) {
             repository = artifact.repository
             revision = artifact.revision
             files = artifact.files
+            unpack = artifact.unpack
         }
+
+        var pinned: Record {
+            var copy = self
+            copy.derived = nil
+            return copy
+        }
+    }
+
+    private struct DerivedFile: Codable, Equatable {
+        let path: String
+        let size: Int64
     }
 
     private static let recordName = ".otis-artifact-verification.json"
@@ -34,15 +50,27 @@ enum ModelArtifactVerification {
     ) -> Bool {
         guard let data = try? Data(contentsOf: recordURL(at: directory)),
             let record = try? JSONDecoder().decode(Record.self, from: data),
-            record == Record(artifact)
+            record.pinned == Record(artifact)
         else {
             return false
         }
 
-        return artifact.files.allSatisfy { file in
+        let pinnedPresent = artifact.files.allSatisfy { file in
             isRegularFile(
                 directory.appendingPathComponent(file.path)
             )
+        }
+        guard pinnedPresent, let unpack = artifact.unpack else {
+            return pinnedPresent
+        }
+        guard let derived = record.derived,
+            derived.map(\.path).sorted() == unpack.outputFiles.sorted()
+        else {
+            return false
+        }
+        let output = directory.appendingPathComponent(unpack.directory)
+        return derived.allSatisfy { file in
+            fileSize(output.appendingPathComponent(file.path)) == file.size
         }
     }
 
@@ -86,7 +114,19 @@ enum ModelArtifactVerification {
         at directory: URL
     ) throws {
         try Task.checkCancellation()
-        let data = try JSONEncoder().encode(Record(artifact))
+        var record = Record(artifact)
+        if let unpack = artifact.unpack {
+            let output = directory.appendingPathComponent(unpack.directory)
+            record.derived = try unpack.outputFiles.map { path in
+                guard
+                    let size = fileSize(output.appendingPathComponent(path))
+                else {
+                    throw Error.missingFile("\(unpack.directory)/\(path)")
+                }
+                return DerivedFile(path: path, size: size)
+            }
+        }
+        let data = try JSONEncoder().encode(record)
         try data.write(to: recordURL(at: directory), options: .atomic)
     }
 
@@ -136,6 +176,18 @@ enum ModelArtifactVerification {
             return false
         }
         return values.isRegularFile == true
+    }
+
+    private static func fileSize(_ url: URL) -> Int64? {
+        guard
+            let values = try? url.resourceValues(
+                forKeys: [.isRegularFileKey, .fileSizeKey]
+            ), values.isRegularFile == true,
+            let size = values.fileSize
+        else {
+            return nil
+        }
+        return Int64(exactly: size)
     }
 
     private static func sha256(at url: URL) throws -> String {

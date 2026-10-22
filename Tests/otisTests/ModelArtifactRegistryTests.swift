@@ -80,7 +80,7 @@ final class ModelArtifactRegistryTests: XCTestCase {
         let progress = ProgressRecorder()
         let registry = makeRegistry(recorder: recorder)
 
-        try await registry.ensureDownloaded(model) { id, done, total in
+        try await registry.ensureDownloaded(model) { id, done, total, _ in
             progress.append(id: id, done: done, total: total)
         }
 
@@ -102,7 +102,7 @@ final class ModelArtifactRegistryTests: XCTestCase {
         let registry = makeRegistry(recorder: recorder)
 
         let task = Task {
-            try await registry.ensureDownloaded(model) { id, done, total in
+            try await registry.ensureDownloaded(model) { id, done, total, _ in
                 progress.append(id: id, done: done, total: total)
             }
         }
@@ -131,7 +131,7 @@ final class ModelArtifactRegistryTests: XCTestCase {
         let progress = ProgressRecorder()
         let registry = makeRegistry(recorder: recorder)
 
-        try await registry.ensureDownloaded(model) { id, done, total in
+        try await registry.ensureDownloaded(model) { id, done, total, _ in
             progress.append(id: id, done: done, total: total)
         }
 
@@ -232,7 +232,7 @@ private actor ArtifactOperationRecorder {
             throw RegistryTestError.injectedFailure
         }
         guard !cached else { return }
-        progress?("artifact", 10, 10)
+        progress?("artifact", 10, 10, .downloading)
     }
 
     func count(_ id: String) -> Int { counts[id, default: 0] }

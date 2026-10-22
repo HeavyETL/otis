@@ -142,12 +142,18 @@ private struct ModelCatalogRow: View {
                 .disabled(isDownloading || (isLoaded && isSelected))
             }
             if let download = snapshot.downloads[spec.id] {
-                ProgressView(
-                    value: download.totalBytes > 0
-                        ? min(max(Double(download.completedBytes)
-                            / Double(download.totalBytes), 0), 1)
-                        : 0
-                )
+                Group {
+                    if download.stage == .unpacking {
+                        ProgressView()
+                    } else {
+                        ProgressView(
+                            value: download.totalBytes > 0
+                                ? min(max(Double(download.completedBytes)
+                                    / Double(download.totalBytes), 0), 1)
+                                : 0
+                        )
+                    }
+                }
                 .progressViewStyle(.linear)
                 .accessibilityLabel(
                     SettingsCopy.Models.downloadProgress(spec.displayName)
@@ -275,9 +281,23 @@ private struct ModelDetailsView: View {
                 )
             }
             languageSection
+            noticeSection
         }
         .font(.caption)
         .textSelection(.enabled)
+    }
+
+    @ViewBuilder
+    private var noticeSection: some View {
+        if let notice = spec.license.notice {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(SettingsCopy.Models.notice)
+                Text(notice)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        }
     }
 
     @ViewBuilder

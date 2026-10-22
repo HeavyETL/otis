@@ -43,13 +43,14 @@ main
 - [x] source cleanup for public
 - [x] mouse button mode
 - [1/2] expanded model support
+- [] language picker
 - [] recover lost transcription, history
     - transcript drop down
     - copy last recording
     - copy entire transcript (how to limit?)
-- [] language picker
 - [x] staging logs
 - [x] benchmarks
+- [x] bark clean
 
 
 refactor

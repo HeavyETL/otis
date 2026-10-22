@@ -299,10 +299,10 @@ final class DictationController {
             menuBar?.setTranscribing()
         case .loadingModel(let name):
             menuBar?.setLoadingModel(name)
-        case .downloading(_, _, let done, let total):
+        case .downloading(_, _, let done, let total, let stage):
             // The downloads card in the menu shows the name and progress;
             // the state row keeps reporting dictation availability.
-            menuBar?.setDownloadBadge(done: done, total: total)
+            menuBar?.setDownloadBadge(done: done, total: total, stage: stage)
             menuBar?.setRecording(false)
         case .downloadFailed(let name):
             menuBar?.setDownloadFailed(name)
@@ -314,6 +314,7 @@ final class DictationController {
     private func applyModelPhase(_ phase: ModelLifecycle.Phase) {
         switch phase {
         case .idle:
+            enforceModeSupport()
             menuBar?.clearDownloadBadge()
             if case .permissionLost = state { return }
             guard !gesture.hasActiveCapture,
@@ -325,8 +326,8 @@ final class DictationController {
                   state != .transcribing else { return }
             state = .loadingModel(model.displayName)
             Log.notice(.model, "⇄ model: loading \(model.id)")
-        case .downloading(let model, let file, let done, let total):
-            menuBar?.setDownloadBadge(done: done, total: total)
+        case .downloading(let model, let file, let done, let total, let stage):
+            menuBar?.setDownloadBadge(done: done, total: total, stage: stage)
             if case .permissionLost = state { return }
             guard !gesture.hasActiveCapture,
                   state != .transcribing else { return }
@@ -334,7 +335,8 @@ final class DictationController {
                 model.displayName,
                 file: file,
                 done: done,
-                total: total
+                total: total,
+                stage: stage
             )
         case .failed(let model, let message):
             Log.error(.model, "model load failed: \(message)")
@@ -358,6 +360,18 @@ final class DictationController {
             forKey: "dictationMode"
         )
         Log.notice(.ui, "⇄ mode: \(mode.menuTitle)")
+    }
+
+    private func enforceModeSupport() {
+        let resolved = mode.resolved(
+            supportsVerbatim: activeSupportsVerbatim
+        )
+        guard resolved != mode else { return }
+        Log.notice(
+            .ui,
+            "⇄ mode: Verbatim unavailable with active model"
+        )
+        switchMode(to: resolved)
     }
 
     // MARK: - Hotkey handling
@@ -455,19 +469,32 @@ final class DictationController {
                 finishActiveCapture()
             }
         case .modeSwitch:
-            let newMode = mode.next
-            if state == .recording {
-                stopSilenceMonitoring()
-                let samples = capture.drain()
-                if !samples.isEmpty {
-                    enqueueTranscription(samples)
-                }
-                generation += 1
+            switchMode(
+                to: mode.next(supportsVerbatim: activeSupportsVerbatim)
+            )
+        }
+    }
+
+    private var activeSupportsVerbatim: Bool {
+        guard let id = modelLifecycle.snapshot.activeModelID,
+              let spec = Registry.find(id) else { return true }
+        return spec.supportsVerbatim
+    }
+
+    /// Mid-recording, the current segment drains under the
+    /// old mode before the new one applies.
+    private func switchMode(to newMode: DictationMode) {
+        if state == .recording {
+            stopSilenceMonitoring()
+            let samples = capture.drain()
+            if !samples.isEmpty {
+                enqueueTranscription(samples)
             }
-            applyMode(newMode)
-            if gesture.toggleActive {
-                startSilenceMonitoring()
-            }
+            generation += 1
+        }
+        applyMode(newMode)
+        if gesture.toggleActive {
+            startSilenceMonitoring()
         }
     }
 

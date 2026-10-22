@@ -223,9 +223,10 @@ private final class ControllerHarness {
 final class DictationControllerTests: XCTestCase {
     private func makeHarness(
         activeModel: Bool = true,
-        mode: DictationMode = .command
+        mode: DictationMode = .command,
+        modelID: String = "whisper-base.en"
     ) async throws -> ControllerHarness {
-        let model = try XCTUnwrap(Registry.find("whisper-base.en"))
+        let model = try XCTUnwrap(Registry.find(modelID))
         let lifecycle = ModelLifecycle(
             launchModel: model,
             launchTranscriber: MLXTranscriber(model: model),
@@ -275,6 +276,57 @@ final class DictationControllerTests: XCTestCase {
             await harness.close()
         }
         return harness
+    }
+
+    private func storedMode(_ harness: ControllerHarness) -> String? {
+        harness.defaults.string(forKey: "dictationMode")
+    }
+
+    func testLaunchWithCleanModelSwitchesVerbatimToDictation()
+        async throws {
+        let harness = try await makeHarness(
+            mode: .verbatim,
+            modelID: "bark-3.0-clean-4bit"
+        )
+
+        XCTAssertEqual(storedMode(harness), "dictation")
+    }
+
+    func testModeCycleSkipsVerbatimWithCleanModel() async throws {
+        let harness = try await makeHarness(
+            mode: .dictation,
+            modelID: "bark-3.0-clean-4bit"
+        )
+
+        harness.controller.handleHotkeyEvent(.modeSwitch)
+        XCTAssertEqual(storedMode(harness), "command")
+        harness.controller.handleHotkeyEvent(.modeSwitch)
+        XCTAssertEqual(storedMode(harness), "dictation")
+    }
+
+    func testSupportedModelKeepsVerbatimInCycle() async throws {
+        let harness = try await makeHarness(mode: .verbatim)
+
+        XCTAssertNil(storedMode(harness))
+        var seen: [String?] = []
+        for _ in 0..<3 {
+            harness.controller.handleHotkeyEvent(.modeSwitch)
+            seen.append(storedMode(harness))
+        }
+        XCTAssertEqual(seen, ["dictation", "command", "verbatim"])
+    }
+
+    func testRuntimeActivationOfCleanModelLeavesVerbatim() async throws {
+        let harness = try await makeHarness(mode: .verbatim)
+        let clean = try XCTUnwrap(Registry.find("bark-3.0-clean-4bit"))
+
+        harness.lifecycle.enableRuntimeActivation()
+        harness.lifecycle.select(clean)
+        for _ in 0..<200 where storedMode(harness) == nil {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(storedMode(harness), "dictation")
     }
 
     func testFinalizationWithoutActiveModelDoesNotTranscribe() async throws {

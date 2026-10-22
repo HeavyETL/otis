@@ -37,7 +37,7 @@ final class ModelArtifactDownloadTests: XCTestCase {
 
         try await MLXModelStore.download(
             artifact, cacheRoot: root,
-            onProgress: { message, completed, total in
+            onProgress: { message, completed, total, _ in
                 let directory = MLXModelStore.artifactDir(
                     for: artifact, cacheRoot: root)
                 progress.record(
@@ -388,7 +388,7 @@ private final class ProgressRecorder: @unchecked Sendable {
     private var events: [ProgressEvent] = []
 
     var callback: MLXModelStore.DownloadProgress {
-        { [self] message, completed, total in
+        { [self] message, completed, total, _ in
             record(
                 message: message, completed: completed, total: total,
                 trusted: false)

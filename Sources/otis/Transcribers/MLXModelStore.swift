@@ -1,8 +1,17 @@
 import Foundation
 import HuggingFace
 
+/// What an acquisition is doing; unpacking reports no byte counts, so
+/// views need the stage to show something other than a stalled bar.
+enum ModelDownloadStage: Equatable, Sendable {
+    case downloading
+    case verifying
+    case unpacking
+}
+
 enum MLXModelStore {
-    typealias DownloadProgress = @Sendable (String, Int64, Int64) -> Void
+    typealias DownloadProgress =
+        @Sendable (String, Int64, Int64, ModelDownloadStage) -> Void
     typealias Transfer =
         @Sendable (
             URL,
@@ -191,6 +200,9 @@ enum MLXModelStore {
                 throw Error.notDownloaded(tokenizer.id)
             }
         }
+        if let unpack = primary.unpack {
+            return primaryDirectory.appendingPathComponent(unpack.directory)
+        }
         return primaryDirectory
     }
 
@@ -309,7 +321,7 @@ enum MLXModelStore {
         var pending: [ModelArtifact.File] = []
         for file in artifact.files where !verifiedPaths.contains(file.path) {
             try Task.checkCancellation()
-            onProgress?("Verifying \(file.path)", 0, 0)
+            onProgress?("Verifying \(file.path)", 0, 0, .verifying)
             let destination = directory.appendingPathComponent(file.path)
             do {
                 try ModelArtifactVerification.verifyFile(
@@ -329,7 +341,10 @@ enum MLXModelStore {
             $0 + $1.size
         }
         var transferredBytes: Int64 = 0
-        onProgress?("Downloading \(artifact.repository)", 0, transferTotal)
+        onProgress?(
+            "Downloading \(artifact.repository)", 0, transferTotal,
+            .downloading
+        )
         for file in pending {
             try Task.checkCancellation()
             let destination = directory.appendingPathComponent(file.path)
@@ -353,7 +368,7 @@ enum MLXModelStore {
                     Double(completed) / Double(transferTotal) * 100
                 let visibleTotal =
                     percent.rounded() < 100 ? transferTotal : 0
-                onProgress?(file.path, completed, visibleTotal)
+                onProgress?(file.path, completed, visibleTotal, .downloading)
             }
             try await transfer(
                 file,
@@ -363,7 +378,7 @@ enum MLXModelStore {
                 transport: transport
             )
             do {
-                onProgress?("Verifying \(file.path)", 0, 0)
+                onProgress?("Verifying \(file.path)", 0, 0, .verifying)
                 try ModelArtifactVerification.verifyFile(
                     file,
                     at: destination
@@ -376,7 +391,13 @@ enum MLXModelStore {
             transferredBytes += file.size
         }
 
-        onProgress?("Saving verification receipt", 0, 0)
+        if let unpack = artifact.unpack {
+            try Task.checkCancellation()
+            onProgress?("Unpacking…", 0, 0, .unpacking)
+            try await unpackOutput(unpack, in: directory)
+        }
+
+        onProgress?("Saving verification receipt", 0, 0, .verifying)
         try Task.checkCancellation()
         try ModelArtifactVerification.writeRecord(
             artifact,
@@ -385,8 +406,60 @@ enum MLXModelStore {
         onProgress?(
             "Downloaded \(artifact.repository)",
             transferredBytes,
-            transferTotal
+            transferTotal,
+            .downloading
         )
+    }
+
+    /// Builds the derived output into a scratch directory and renames it
+    /// into place, so readers never see a partial folder. The receipt is
+    /// written only afterwards and covers the output's file sizes.
+    static func unpackOutput(
+        _ unpack: ModelArtifact.Unpack,
+        in directory: URL
+    ) async throws {
+        let fm = FileManager.default
+        let output = directory.appendingPathComponent(unpack.directory)
+        let scratchPrefix = ".\(unpack.directory).partial-"
+        let stale = (try? fm.contentsOfDirectory(atPath: directory.path)) ?? []
+        for name in stale where name.hasPrefix(scratchPrefix) {
+            try? fm.removeItem(at: directory.appendingPathComponent(name))
+        }
+        // Without a receipt an existing output cannot be trusted.
+        if fm.fileExists(atPath: output.path) {
+            try fm.removeItem(at: output)
+        }
+        let scratch = directory.appendingPathComponent(
+            scratchPrefix + UUID().uuidString
+        )
+        Log.notice(.model, "unpacking \(directory.lastPathComponent)")
+        let started = ContinuousClock.now
+        let work = Task.detached(priority: .utility) {
+            switch unpack {
+            case .bark4Bit:
+                try BarkUnpacker.unpack(
+                    bark: directory.appendingPathComponent("model.bark"),
+                    mlxDirectory: directory.appendingPathComponent("mlx"),
+                    output: scratch
+                )
+            }
+        }
+        do {
+            try await withTaskCancellationHandler {
+                try await work.value
+            } onCancel: {
+                work.cancel()
+            }
+            try fm.moveItem(at: scratch, to: output)
+            Log.notice(
+                .model,
+                "unpacked in \(started.duration(to: .now))"
+            )
+        } catch {
+            try? fm.removeItem(at: scratch)
+            Log.error(.model, "unpack failed: \(error)")
+            throw error
+        }
     }
 
     private static func transfer(

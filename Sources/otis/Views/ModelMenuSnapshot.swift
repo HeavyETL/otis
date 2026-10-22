@@ -9,7 +9,19 @@ struct ModelMenuSnapshot: Equatable, Sendable {
         let file: String
         let completedBytes: Int64
         let totalBytes: Int64
+        let stage: ModelDownloadStage
 
+        init(
+            file: String,
+            completedBytes: Int64,
+            totalBytes: Int64,
+            stage: ModelDownloadStage = .downloading
+        ) {
+            self.file = file
+            self.completedBytes = completedBytes
+            self.totalBytes = totalBytes
+            self.stage = stage
+        }
     }
     let selectedModelID: String?
     let activeModelID: String?

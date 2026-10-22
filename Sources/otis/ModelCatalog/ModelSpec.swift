@@ -35,6 +35,8 @@ struct ModelLicense: Codable, Equatable {
     let sourceURL: URL
     let attributionRequired: Bool
     let noticeRequired: Bool
+    /// Upstream NOTICE text shown in model details.
+    var notice: String? = nil
 }
 
 struct ValidationRecord: Codable, Equatable {
@@ -61,6 +63,9 @@ struct ModelSpec: Codable, Identifiable, Equatable {
     let curatedTier: CuratedTier?
     let license: ModelLicense
     let validation: ValidationRecord
+    /// False when the model drops fillers or words, which would make
+    /// Verbatim mode misleading.
+    var supportsVerbatim = true
 }
 
 extension ModelSpec {

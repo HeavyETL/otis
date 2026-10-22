@@ -113,12 +113,22 @@ struct ModelPage: View {
                             .foregroundStyle(.secondary)
                     }
                     .accessibilityElement(children: .combine)
-                case .downloading(let spec, _, let done, let total):
-                    DownloadStatus(
-                        spec: spec,
-                        done: done,
-                        total: total
-                    )
+                case .downloading(let spec, _, let done, let total, let stage):
+                    if stage == .unpacking {
+                        HStack(spacing: OtisTheme.spacingSmall) {
+                            ProgressView()
+                                .controlSize(.small)
+                            Text(SettingsCopy.Models.unpacking)
+                                .foregroundStyle(.secondary)
+                        }
+                        .accessibilityElement(children: .combine)
+                    } else {
+                        DownloadStatus(
+                            spec: spec,
+                            done: done,
+                            total: total
+                        )
+                    }
                 case .failed(let spec, let message):
                     VStack(
                         alignment: .trailing,

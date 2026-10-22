@@ -70,6 +70,32 @@ final class PreferencesModelTests: XCTestCase {
         XCTAssertEqual(model.selectedDestination, .shortcuts)
     }
 
+    // MARK: - Mode availability
+
+    func testCleanModelHidesVerbatimWithReason() {
+        let model = makeModel(snapshot: ModelMenuSnapshot(
+            selectedModelID: "bark-3.0-clean-4bit",
+            activeModelID: "bark-3.0-clean-4bit"
+        ))
+
+        XCTAssertEqual(model.availableModes, [.dictation, .command])
+        XCTAssertEqual(
+            model.verbatimBlockingModelName,
+            "Underdog Bark 3.0 Clean (4-bit)"
+        )
+    }
+
+    func testSupportedModelsOfferAllModes() {
+        for spec in Registry.all where spec.supportsVerbatim {
+            let model = makeModel(snapshot: ModelMenuSnapshot(
+                selectedModelID: spec.id,
+                activeModelID: spec.id
+            ))
+            XCTAssertEqual(model.availableModes, DictationMode.allCases)
+            XCTAssertNil(model.verbatimBlockingModelName)
+        }
+    }
+
     // MARK: - modelStatus
 
     func testModelStatusDownloading() {

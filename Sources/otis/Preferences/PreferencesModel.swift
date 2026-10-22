@@ -65,6 +65,20 @@ final class PreferencesModel: ObservableObject {
         self.modelSnapshot = modelSnapshot
     }
 
+    var availableModes: [DictationMode] {
+        DictationMode.available(
+            supportsVerbatim: verbatimBlockingModelName == nil
+        )
+    }
+
+    /// Display name of the active model when it rules out Verbatim.
+    var verbatimBlockingModelName: String? {
+        guard let id = modelSnapshot.activeModelID,
+              let spec = Registry.find(id),
+              !spec.supportsVerbatim else { return nil }
+        return spec.displayName
+    }
+
     // MARK: - User intents (view -> action)
 
     func selectDestination(
@@ -117,6 +131,9 @@ final class PreferencesModel: ObservableObject {
         in snapshot: ModelMenuSnapshot
     ) -> String {
         if let download = snapshot.downloads[spec.id] {
+            if download.stage == .unpacking {
+                return SettingsCopy.Models.unpacking
+            }
             let percent = download.totalBytes > 0
                 ? Int(
                     Double(download.completedBytes)

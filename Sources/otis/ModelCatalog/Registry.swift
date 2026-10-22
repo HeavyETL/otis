@@ -149,6 +149,32 @@ enum Registry {
                 revision: "104bc4391b5b1a12b040859793d7148525e1a08c"
             )
         ),
+        ModelSpec(
+            id: "bark-3.0-clean-4bit",
+            displayName: "Underdog Bark 3.0 Clean (4-bit)",
+            description: "Clean English transcription without fillers.",
+            engine: .parakeet,
+            engineID: "ConwayResearch/Underdog-Bark-3.0-Clean",
+            revision: "6d34ed8639b2b9a33e764acf06748519bbb950cf",
+            downloadBytes: 180_204_687,
+            parameterCount: 600_000_000,
+            estimatedMemoryBytes: 1_100_000_000,
+            languages: ["en"],
+            curatedTier: nil,
+            license: ModelLicense(
+                identifier: "CC-BY-4.0",
+                sourceURL: licenseURL(
+                    repo: "ConwayResearch/Underdog-Bark-3.0-Clean"
+                ),
+                attributionRequired: true,
+                noticeRequired: true,
+                notice: underdogBarkCleanNotice
+            ),
+            validation: validationProvenance(
+                revision: "6d34ed8639b2b9a33e764acf06748519bbb950cf"
+            ),
+            supportsVerbatim: false
+        ),
     ]
 
     static let curated = all.filter { $0.curatedTier != nil }
@@ -178,6 +204,26 @@ enum Registry {
     static func find(_ id: String) -> ModelSpec? {
         all.first { $0.id == id }
     }
+
+    /// NOTICE from the pinned Underdog revision, verbatim.
+    private static let underdogBarkCleanNotice = """
+        Underdog Bark 3.0 Clean (ConwayResearch/Underdog-Bark-3.0-Clean), \
+        part of the Bark 3.0 family
+
+        This model derives from:
+
+          nvidia/parakeet-tdt-0.6b-v3, (c) NVIDIA Corporation, CC-BY-4.0
+            https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3
+          moondream/parakeet-ultra, (c) Moondream, CC-BY-4.0
+            https://huggingface.co/moondream/parakeet-ultra
+
+        License: https://creativecommons.org/licenses/by/4.0/
+
+        Changes: post-trained and compressed by Conway Research. The \
+        FastConformer encoder architecture, TDT decoder,
+        tokenizer and feature-extractor configuration derive from the \
+        models above and remain under CC-BY-4.0.
+        """
 
     private static func validationProvenance(
         revision: String

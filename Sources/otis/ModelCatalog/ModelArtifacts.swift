@@ -236,7 +236,48 @@ enum ModelArtifacts {
         whisperSmall,
         whisperTurbo,
         cohere4Bit,
+        barkClean,
     ]
+
+    private static let barkClean = ModelArtifact(
+        repository: "ConwayResearch/Underdog-Bark-3.0-Clean",
+        revision: "6d34ed8639b2b9a33e764acf06748519bbb950cf",
+        files: [
+            lfsFile(
+                "model.bark",
+                179_458_613,
+                "b67ca90d94b79a36af4616f1cb3f2418"
+                    + "84925de7aa9f3e673a8d5c6c4cfd3436"
+            ),
+            gitFile(
+                "mlx/config.json",
+                237_042,
+                "6cfd6a00307dffbdf587ed6399aeacae44eedad3"
+            ),
+            lfsFile(
+                "mlx/tokenizer.model",
+                360_621,
+                "5f16692abe03349cab19d6b878b2a3ab"
+                    + "1249183586363d1625b5b6f163596d18"
+            ),
+            gitFile(
+                "mlx/tokenizer.vocab",
+                101_024,
+                "3fa4c819f33b03e876ce33c0aa34866ed2b5e17a"
+            ),
+            gitFile(
+                "mlx/vocab.txt",
+                46_772,
+                "d2fc51742d86127c241018b728e72b3a336225a1"
+            ),
+            gitFile(
+                "NOTICE",
+                615,
+                "e04476c23fbce7fc6dc485982705328a940dac78"
+            ),
+        ],
+        unpack: .bark4Bit
+    )
 
     private static func cohereFiles(
         configOID: String,

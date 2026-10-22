@@ -11,6 +11,10 @@ enum SettingsCopy {
         static let dictation = 
             "Types your words and honors the send/stop command."
         static let command = "Interprets symbols and voice commands."
+        static func verbatimUnavailable(_ model: String) -> String {
+            "Verbatim is unavailable with \(model),"
+                + " which removes filler words."
+        }
         static let microphone = "Microphone"
         static let microphoneInput = "Input"
         static let systemDefault = "System default"
@@ -64,6 +68,7 @@ enum SettingsCopy {
         static let notDownloaded = "Not downloaded"
         static let repository = "Repository"
         static let license = "License"
+        static let notice = "Notice"
         static let parameters = "Parameters"
         static let unspecified = "Unspecified"
         static let languages = "Languages"
@@ -73,6 +78,8 @@ enum SettingsCopy {
         static func downloading(_ percent: Int) -> String {
             "Downloading \(percent)%"
         }
+
+        static let unpacking = "Unpacking…"
 
         static func failedWithReason(_ reason: String) -> String {
             "\(failed) \u{00b7} \(reason)"

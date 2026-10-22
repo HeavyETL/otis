@@ -18,9 +18,14 @@ struct GeneralPreferencesView: View {
                 Text(SettingsCopy.General.dictationMode)
                     .font(.headline)
                 VStack(spacing: OtisTheme.spacingSmall) {
-                    ForEach(DictationMode.allCases, id: \.self) { mode in
+                    ForEach(model.availableModes, id: \.self) { mode in
                         modeRow(mode)
                     }
+                }
+                if let name = model.verbatimBlockingModelName {
+                    Text(SettingsCopy.General.verbatimUnavailable(name))
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
             }
 

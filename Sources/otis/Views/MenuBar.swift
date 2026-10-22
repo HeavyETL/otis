@@ -219,8 +219,21 @@ final class MenuBar: NSObject {
         }
     }
 
+    private func updateModeAvailability() {
+        let supportsVerbatim = modelSnapshot.activeModelID
+            .flatMap(Registry.find)?.supportsVerbatim ?? true
+        for modeItem in menu.items {
+            guard let represented = modeItem.representedObject
+                as? DictationMode else { continue }
+            modeItem.isHidden = !DictationMode.available(
+                supportsVerbatim: supportsVerbatim
+            ).contains(represented)
+        }
+    }
+
     func applyModelSnapshot(_ snapshot: ModelMenuSnapshot) {
         modelSnapshot = snapshot
+        updateModeAvailability()
         guard let selectedID = snapshot.selectedModelID,
               let selected = Registry.find(selectedID) else {
             return
@@ -269,11 +282,7 @@ final class MenuBar: NSObject {
         let active = snapshot.activeModelID == choice.id
         let status: String
         if let download = snapshot.downloads[choice.id] {
-            let percent = download.totalBytes > 0
-                ? Int(Double(download.completedBytes)
-                    / Double(download.totalBytes) * 100)
-                : 0
-            status = "Downloading \(percent)%"
+            status = Self.downloadStatus(download)
         } else if let failure = snapshot.failures[choice.id] {
             status = "Failed · \(failure)"
         } else if active {
@@ -295,16 +304,38 @@ final class MenuBar: NSObject {
         }
     }
 
+    static func downloadStatus(
+        _ download: ModelMenuSnapshot.Download
+    ) -> String {
+        if download.stage == .unpacking { return "Unpacking…" }
+        let percent = download.totalBytes > 0
+            ? Int(Double(download.completedBytes)
+                / Double(download.totalBytes) * 100)
+            : 0
+        return "Downloading \(percent)%"
+    }
+
     /// Lives on the status item itself, so it renders with the menu closed;
     /// deliberately not gated on capture state because users dictate while
     /// models download.
-    func setDownloadBadge(done: Int64, total: Int64) {
-        // No badge until the total is known; a transient " 0%"
-        // resizes the status item and flashes the menu bar.
-        guard total > 0 else { return }
-        let percent = Int(Double(done) / Double(total) * 100)
-        statusItem?.button?.title =
-            Self.buttonTitle(badge: "\(percent)%")
+    func setDownloadBadge(
+        done: Int64, total: Int64, stage: ModelDownloadStage
+    ) {
+        let badge: String
+        if stage == .unpacking {
+            // Unpacking has no byte counts; a fixed glyph replaces the
+            // stale last percent once instead of freezing at "99%".
+            badge = "…"
+        } else {
+            // No badge until the total is known; a transient " 0%"
+            // resizes the status item and flashes the menu bar.
+            guard total > 0 else { return }
+            badge = "\(Int(Double(done) / Double(total) * 100))%"
+        }
+        let title = Self.buttonTitle(badge: badge)
+        // Repeated unpack events must not re-layout the status item.
+        guard statusItem?.button?.title != title else { return }
+        statusItem?.button?.title = title
     }
 
     func clearDownloadBadge() {
@@ -322,6 +353,7 @@ final class MenuBar: NSObject {
         if menu.items.isEmpty {
             buildMenu()
         }
+        updateModeAvailability()
         updateDownloadsVisibility()
         checkForUpdatesView?.setEnabled(
             updater?.canCheckForUpdates ?? false
