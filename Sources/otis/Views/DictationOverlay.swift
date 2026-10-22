@@ -200,9 +200,7 @@ final class DictationOverlay {
               let screen = NSScreen.main
                   ?? NSScreen.screens.first
         else {
-            FileHandle.standardError.write(Data(
-                "⚠ overlay: no screen\n".utf8
-            ))
+            Log.error(.ui, "⚠ overlay: no screen")
             return
         }
         if state == .recording {
@@ -362,11 +360,9 @@ final class DictationOverlay {
     private func beginTranscribeFlight(_ window: NSPanel, gen: Int) {
         let caret = CaretLocator.caretRect()
         if let caret {
-            FileHandle.standardError.write(Data(
-                String(
-                    format: "◌ caret at (%.0f, %.0f)\n",
-                    caret.midX, caret.midY
-                ).utf8
+            Log.debug(.ui, String(
+                format: "◌ caret at (%.0f, %.0f)",
+                caret.midX, caret.midY
             ))
             dotDeadline = Date().addingTimeInterval(
                 Self.waveBeat + Self.condenseDuration + Self.dartDuration

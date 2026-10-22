@@ -41,8 +41,7 @@ enum LoginItem {
             .fileExists(atPath: plist.path) else { return }
         try? FileManager.default
             .removeItem(at: plist)
-        FileHandle.standardError
-            .write(Data("⇄ retired legacy LaunchAgent \(plist.path)\n".utf8))
+        Log.notice(.startup, "⇄ retired legacy LaunchAgent \(plist.path)")
     }
 }
 
@@ -144,8 +143,10 @@ final class LoginItemState: ObservableObject {
                 isEnabled = result.enabled
                 error = result.error?.localizedDescription
                 if let error = result.error {
-                    let msg = "launch at login toggle failed: \(error)\n"
-                    FileHandle.standardError.write(Data(msg.utf8))
+                    Log.error(
+                        .startup,
+                        "launch at login toggle failed: \(error)"
+                    )
                 }
             }
         }

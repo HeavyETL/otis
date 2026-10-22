@@ -284,7 +284,7 @@ final class KeybindingListener {
         }
         guard let tap else { return }
         CGEvent.tapEnable(tap: tap, enable: true)
-        FileHandle.standardError.write(Data("↻ hotkey tap re-enabled\n".utf8))
+        Log.notice(.input, "↻ hotkey tap re-enabled")
     }
 }
 private func keybindingCallback(

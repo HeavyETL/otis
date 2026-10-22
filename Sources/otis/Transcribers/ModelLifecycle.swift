@@ -320,9 +320,7 @@ final class ModelLifecycle {
             self.persistActivation(model.id)
             self.publish()
             self.phase = .idle
-            FileHandle.standardError.write(
-                Data("⇄ model: \(model.id)\n".utf8)
-            )
+            Log.notice(.model, "⇄ model: \(model.id)")
         }
     }
 

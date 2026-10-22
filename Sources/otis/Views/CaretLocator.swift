@@ -113,7 +113,7 @@ enum CaretLocator {
     }
 
     private static func log(_ reason: String) {
-        FileHandle.standardError.write(Data("◌ caret: \(reason)\n".utf8))
+        Log.debug(.ui, "◌ caret: \(reason)")
     }
 
     private static func bounds(

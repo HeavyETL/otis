@@ -529,9 +529,7 @@ final class Recorder {
             // Rebuild once; a device still flapping after that is left to
             // the press, which goes cold on a stale session.
             if built.isStale, !staleRetried {
-                FileHandle.standardError.write(
-                    Data("◌ mic changed during prepare, rebuilding\n".utf8)
-                )
+                Log.notice(.mic, "◌ mic changed during prepare, rebuilding")
                 retire(built)
                 prepare(staleRetried: true)
                 return
@@ -540,14 +538,12 @@ final class Recorder {
             state = .prepared
             stopDeviceWatch()
             let message = String(
-                format: "◌ mic prepared in %.0fms (off-main)\n",
+                format: "◌ mic prepared in %.0fms (off-main)",
                 Date().timeIntervalSince(started) * 1000
             )
-            FileHandle.standardError.write(Data(message.utf8))
+            Log.notice(.mic, message)
         case .failure(let error):
-            FileHandle.standardError.write(
-                Data("◌ mic prepare failed: \(error)\n".utf8)
-            )
+            Log.error(.mic, "◌ mic prepare failed: \(error)")
             // Both clear up when the device list settles (a reconnecting
             // Bluetooth mic flaps its rate); other errors will not.
             switch error {
@@ -569,9 +565,7 @@ final class Recorder {
                 cancelWarmTask()
                 session.beginCapture()
                 state = .recording
-                FileHandle.standardError.write(
-                    Data("timing: mic warm start\n".utf8)
-                )
+                Log.notice(.mic, "timing: mic warm start")
                 return
             }
             invalidateSession(discard: true)
@@ -583,23 +577,21 @@ final class Recorder {
                     session.beginCapture()
                     state = .recording
                     let message = String(
-                        format: "timing: mic prepared start in %.0fms\n",
+                        format: "timing: mic prepared start in %.0fms",
                         Date().timeIntervalSince(started) * 1000
                     )
-                    FileHandle.standardError.write(Data(message.utf8))
+                    Log.notice(.mic, message)
                     scheduleSilenceCheck(retried: false)
                     return
                 } catch {
-                    FileHandle.standardError.write(Data(
-                        "◌ prepared mic failed to start: \(error)\n".utf8
-                    ))
+                    Log.error(.mic, "◌ prepared mic failed to start: \(error)")
                 }
             } else if let session {
-                FileHandle.standardError.write(Data(
-                    ("◌ prepared mic rejected · current \(session.isCurrent)"
+                Log.notice(.mic,
+                    "◌ prepared mic rejected · current \(session.isCurrent)"
                         + " · stale \(session.isStale)"
-                        + " · \(session.staleDescription)\n").utf8
-                ))
+                        + " · \(session.staleDescription)"
+                )
             }
             invalidateSession(discard: true)
         case .idle:
@@ -609,9 +601,7 @@ final class Recorder {
                 // cold build below bumps generation, so the late result
                 // is shut down instead of adopted.
                 pendingBuildGeneration = nil
-                FileHandle.standardError.write(
-                    Data("◌ mic prepare still pending, building cold\n".utf8)
-                )
+                Log.notice(.mic, "◌ mic prepare still pending, building cold")
             }
         }
 
@@ -622,10 +612,10 @@ final class Recorder {
             stopDeviceWatch()
             try newSession.start()
             let message = String(
-                format: "timing: mic cold start in %.0fms\n",
+                format: "timing: mic cold start in %.0fms",
                 Date().timeIntervalSince(createStarted) * 1000
             )
-            FileHandle.standardError.write(Data(message.utf8))
+            Log.notice(.mic, message)
             newSession.beginCapture()
             state = .recording
             scheduleSilenceCheck(retried: false)
@@ -672,14 +662,10 @@ final class Recorder {
         // build will not be fixed by looping, and each build glitches
         // Bluetooth playback.
         guard !retried else {
-            FileHandle.standardError.write(
-                Data("◌ mic still silent after rebuild\n".utf8)
-            )
+            Log.error(.mic, "◌ mic still silent after rebuild")
             return
         }
-        FileHandle.standardError.write(
-            Data("◌ mic silent after start, rebuilding\n".utf8)
-        )
+        Log.notice(.mic, "◌ mic silent after start, rebuilding")
         session.discardCapture()
         self.session = nil
         retire(session)
@@ -695,9 +681,7 @@ final class Recorder {
             self.session?.shutdown()
             self.session = nil
             state = .idle
-            FileHandle.standardError.write(
-                Data("◌ mic rebuild after silence failed: \(error)\n".utf8)
-            )
+            Log.error(.mic, "◌ mic rebuild after silence failed: \(error)")
             // Without this the controller stays in recording with no mic.
             onRecordingLoss?([])
             prepare()
@@ -763,8 +747,7 @@ final class Recorder {
         preferredDeviceUID = uid
         stopDeviceWatch()
         if state == .recording {
-            let message = "◌ mic changed mid-recording, capture dropped\n"
-            FileHandle.standardError.write(Data(message.utf8))
+            Log.notice(.mic, "◌ mic changed mid-recording, capture dropped")
         }
         invalidateSession(discard: state == .recording)
         prepare()
@@ -794,9 +777,7 @@ final class Recorder {
     private func rebuildPrepared(reason: String) {
         guard state == .prepared || state == .idle || state == .warm
         else { return }
-        FileHandle.standardError.write(
-            Data("◌ mic rebuild: \(reason)\n".utf8)
-        )
+        Log.notice(.mic, "◌ mic rebuild: \(reason)")
         invalidateSession(discard: false)
         prepare()
     }
@@ -808,12 +789,10 @@ final class Recorder {
         let deviceName = AVCaptureDevice.default(for: .audio)?
             .localizedName ?? "unknown"
         if wasRecording {
-            let message = "◌ audio device changed to \(deviceName),"
-                + " capture dropped\n"
-            FileHandle.standardError.write(Data(message.utf8))
+            Log.notice(.mic, "◌ audio device changed to \(deviceName),"
+                + " capture dropped")
         } else {
-            let message = "◌ audio device changed to \(deviceName)\n"
-            FileHandle.standardError.write(Data(message.utf8))
+            Log.notice(.mic, "◌ audio device changed to \(deviceName)")
         }
 
         let captured: [Float]
@@ -1059,11 +1038,11 @@ private final class LiveRecordingSession: RecordingSession {
             let signature = Self.signature(of: self.input)
             let message = String(
                 format: "◌ engine config change · settled %d · running %d"
-                    + " · device %u @ %.0f Hz x%u\n",
+                    + " · device %u @ %.0f Hz x%u",
                 settled ? 1 : 0, self.engine.isRunning ? 1 : 0,
                 signature.device, signature.sampleRate, signature.channels
             )
-            FileHandle.standardError.write(Data(message.utf8))
+            Log.notice(.mic, message)
             guard settled else { return }
             // A stopped engine reports configuration changes for its own
             // build; rebuilding on those loops, and each rebuild interrupts
@@ -1164,11 +1143,11 @@ private final class LiveRecordingSession: RecordingSession {
             : .nan
         let message = String(
             format: "◌ mic ready in %.0fms · audio starts %.0fms"
-                + " · %d frames @ %.0f Hz\n",
+                + " · %d frames @ %.0f Hz",
             Date().timeIntervalSince(startedAt) * 1000,
             captureMs, Int(buffer.frameLength), buffer.format.sampleRate
         )
-        FileHandle.standardError.write(Data(message.utf8))
+        Log.notice(.mic, message)
     }
 
     deinit {
@@ -1288,9 +1267,7 @@ private final class LiveRecordingSession: RecordingSession {
         engine.stop()
         pipeline.discardCapture()
         if logRelease {
-            FileHandle.standardError.write(
-                Data("◌ mic released\n".utf8)
-            )
+            Log.notice(.mic, "◌ mic released")
         }
     }
     private static func applyPreferredDevice(

@@ -70,9 +70,7 @@ enum TextInjector {
         guard !text.isEmpty else { return .injected }
 
         if let warning = secureInputWarning() {
-            FileHandle.standardError.write(
-                Data("\(warning)\n".utf8)
-            )
+            Log.error(.input, warning)
             return .blocked
         }
 
@@ -127,9 +125,7 @@ enum TextInjector {
         down?.post(tap: .cgSessionEventTap)
         up?.post(tap: .cgSessionEventTap)
         lastInjected = nil
-        FileHandle.standardError.write(
-            Data("\(label)\n".utf8)
-        )
+        Log.notice(.input, label)
     }
 
     static func pressReturn() {
@@ -177,8 +173,6 @@ enum TextInjector {
     }
 
     private static func logEventCreationFailure(_ event: String) {
-        FileHandle.standardError.write(
-            Data("text injection: failed to create \(event) event\n".utf8)
-        )
+        Log.error(.input, "text injection: failed to create \(event) event")
     }
 }

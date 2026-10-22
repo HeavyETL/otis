@@ -104,6 +104,22 @@ candidate, then publishes the verified DMG and checksum under `.build/prod`.
 It does not install `~/Applications/Otis.app`. Staging and production can
 coexist with separate permissions, preferences, and launch-at-login settings.
 
+### Logs
+
+Otis logs through `os.Logger`. The subsystem is the bundle identifier
+(`dev.szup.otis.staging` or `dev.szup.otis`), and categories are `startup`,
+`dictation`, `mic`, `model`, `input` and `ui`.
+
+```sh
+scripts/logs.sh                   # stream staging, including debug lines
+scripts/logs.sh --last 10m        # show stored staging entries
+scripts/logs.sh --prod            # production subsystem
+```
+
+Staging logs show dictated text; production marks it private. Debug lines
+are not stored, so they appear only while streaming. Messages are echoed to
+stderr only when stderr is a terminal, so `watch.sh` output is unchanged.
+
 ## Updates and publishing
 
 Production bundles use [Sparkle](https://sparkle-project.org/documentation/)

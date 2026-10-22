@@ -198,9 +198,8 @@ final class DictationController {
         let modelID = modelLifecycle.snapshot.selectedModelID ?? "unknown"
         let msg = "listening on"
             + " \(source.menuTitle)"
-            + " · model: \(modelID)\n"
-        FileHandle.standardError
-            .write(Data(msg.utf8))
+            + " · model: \(modelID)"
+        Log.notice(.startup, msg)
     }
 
     func stop() {
@@ -276,14 +275,7 @@ final class DictationController {
                         forKey: "micDeviceName"
                     )
             }
-            FileHandle.standardError.write(
-                Data(
-                    ("⇄ mic: "
-                    + (name ?? "system default")
-                    + "\n")
-                        .utf8
-                )
-            )
+            Log.notice(.mic, "⇄ mic: " + (name ?? "system default"))
         case .modelChanged(let model):
             modelLifecycle.select(model)
         case .modeChanged(let mode):
@@ -332,9 +324,7 @@ final class DictationController {
             guard !gesture.hasActiveCapture,
                   state != .transcribing else { return }
             state = .loadingModel(model.displayName)
-            FileHandle.standardError.write(
-                Data("⇄ model: loading \(model.id)\n".utf8)
-            )
+            Log.notice(.model, "⇄ model: loading \(model.id)")
         case .downloading(let model, let file, let done, let total):
             menuBar?.setDownloadBadge(done: done, total: total)
             if case .permissionLost = state { return }
@@ -347,9 +337,7 @@ final class DictationController {
                 total: total
             )
         case .failed(let model, let message):
-            FileHandle.standardError.write(
-                Data("model load failed: \(message)\n".utf8)
-            )
+            Log.error(.model, "model load failed: \(message)")
             menuBar?.clearDownloadBadge()
             if case .permissionLost = state { return }
             guard !gesture.hasActiveCapture,
@@ -369,10 +357,7 @@ final class DictationController {
             mode.rawValue,
             forKey: "dictationMode"
         )
-        FileHandle.standardError.write(Data(
-            "⇄ mode: \(mode.menuTitle)\n"
-                .utf8
-        ))
+        Log.notice(.ui, "⇄ mode: \(mode.menuTitle)")
     }
 
     // MARK: - Hotkey handling
@@ -437,9 +422,7 @@ final class DictationController {
             do {
                 try capture.start()
                 generation += 1
-                FileHandle.standardError.write(
-                    Data("● recording\n".utf8)
-                )
+                Log.notice(.dictation, "● recording")
                 overlay?.setMode(self.mode)
                 state = .recording
             } catch Recorder.CaptureError.microphonePermissionDenied {
@@ -453,9 +436,7 @@ final class DictationController {
                     microphones.refresh()
                 }
                 gesture.recordingLost()
-                FileHandle.standardError.write(
-                    Data(("capture failed: \(error)\n").utf8)
-                )
+                Log.error(.mic, "capture failed: \(error)")
             }
         case .released:
             switch gesture.release(
@@ -468,12 +449,7 @@ final class DictationController {
             case .toggleOn:
                 overlay?.setToggle(true)
                 startSilenceMonitoring()
-                FileHandle.standardError.write(
-                    Data(
-                        "◉ toggle dictation on\n"
-                            .utf8
-                    )
-                )
+                Log.notice(.dictation, "◉ toggle dictation on")
                 pushState()
             case .finishHold:
                 finishActiveCapture()
@@ -544,9 +520,7 @@ final class DictationController {
                        !Task.isCancelled,
                        self.gesture.toggleActive,
                        self.detectionGeneration == detectionGeneration {
-                        FileHandle.standardError.write(
-                            Data("◉ toggle idle timeout\n".utf8)
-                        )
+                        Log.notice(.dictation, "◉ toggle idle timeout")
                         self.stopToggleMode()
                         return
                     }
@@ -555,8 +529,7 @@ final class DictationController {
                           self.gesture.toggleActive,
                           self.detectionGeneration == detectionGeneration
                     else { return }
-                    let message = "speech detection failed: \(error)\n"
-                    FileHandle.standardError.write(Data(message.utf8))
+                    Log.error(.dictation, "speech detection failed: \(error)")
                     self.stopToggleMode()
                     return
                 }
@@ -575,12 +548,7 @@ final class DictationController {
         guard !samples.isEmpty else { return }
         let seconds = Double(samples.count)
             / Fixed.sampleRate
-        FileHandle.standardError.write(Data(
-            String(
-                format: "◉ segment %.2fs\n",
-                seconds
-            ).utf8
-        ))
+        Log.debug(.dictation, String(format: "◉ segment %.2fs", seconds))
         enqueueTranscription(samples)
     }
     private func stopToggleMode() {
@@ -589,26 +557,12 @@ final class DictationController {
         let samples = capture.stop()
         generation += 1
         overlay?.setToggle(false)
-        FileHandle.standardError.write(
-            Data(
-                "◉ toggle dictation off\n"
-                    .utf8
-            )
-        )
+        Log.notice(.dictation, "◉ toggle dictation off")
         if !samples.isEmpty {
             let seconds =
                 Double(samples.count)
                     / Fixed.sampleRate
-            FileHandle.standardError.write(
-                Data(
-                    String(
-
-                        format:
-                            "captured %.2fs\n",
-                        seconds
-                    ).utf8
-                )
-            )
+            Log.notice(.dictation, String(format: "captured %.2fs", seconds))
             state = .transcribing
             enqueueTranscription(samples)
         } else {
@@ -651,9 +605,7 @@ final class DictationController {
     ) {
         let gen = generation
         guard let transcriber = modelLifecycle.activeTranscriber else {
-            FileHandle.standardError.write(
-                Data("transcription unavailable: no active model\n".utf8)
-            )
+            Log.error(.model, "transcription unavailable: no active model")
             state = .idle
             return
         }
@@ -696,12 +648,11 @@ final class DictationController {
                 try await job.transcription.value
             let elapsed = dependencies.now()
                 .timeIntervalSince(job.started)
-            FileHandle.standardError.write(Data(
-                String(
-                    format: "→ %.2fs · %@\n",
-                    elapsed, text
-                ).utf8
-            ))
+            Log.userText(
+                .dictation,
+                String(format: "→ %.2fs · ", elapsed),
+                text
+            )
 
             let outcome = TextProcessor.process(
                 text, mode: job.mode
@@ -761,10 +712,7 @@ final class DictationController {
                 }
             }
         } catch {
-            let msg = "transcription failed:"
-                + " \(error)\n"
-            FileHandle.standardError
-                .write(Data(msg.utf8))
+            Log.error(.dictation, "transcription failed: \(error)")
             if job.generation == generation,
                !gesture.toggleActive {
                 overlay?.hide()
@@ -780,9 +728,7 @@ final class DictationController {
             in: .whitespacesAndNewlines
         )
         if !body.isEmpty, body != trimmed {
-            FileHandle.standardError.write(
-                Data("⌨ \(body)\n".utf8)
-            )
+            Log.userText(.input, "⌨ ", body)
         }
     }
 

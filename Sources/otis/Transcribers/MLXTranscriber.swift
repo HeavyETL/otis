@@ -25,8 +25,7 @@ actor MLXTranscriber {
     /// Loads the already-acquired model into memory.
     func warmUp() async throws {
         if stt == nil {
-            FileHandle.standardError
-                .write(Data("loading \(model.id)...\n".utf8))
+            Log.notice(.model, "loading \(model.id)...")
             let modelDirectory = try MLXModelStore.requireDownloaded(
                 model,
                 cacheRoot: cacheRoot
@@ -47,8 +46,7 @@ actor MLXTranscriber {
             case .parakeet:
                 stt = try ParakeetModel.fromDirectory(modelDirectory)
             }
-            FileHandle.standardError
-                .write(Data("✓ \(model.id) ready\n".utf8))
+            Log.notice(.model, "✓ \(model.id) ready")
         }
         if vad == nil {
             do {
@@ -69,9 +67,8 @@ actor MLXTranscriber {
             } catch {
                 let msg =
                     "vad unavailable (\(error));"
-                    + " silence gate off\n"
-                FileHandle.standardError
-                    .write(Data(msg.utf8))
+                    + " silence gate off"
+                Log.error(.model, msg)
             }
         }
         schedulePrime()
@@ -97,7 +94,7 @@ actor MLXTranscriber {
         }
         _ = stt.generate(audio: silence)
         primed = true
-        FileHandle.standardError.write(Data("✓ engine primed\n".utf8))
+        Log.notice(.model, "✓ engine primed")
     }
     /// Very short clips transcribe unreliably, so a quick single word
     /// ("send") can come back empty. Pad with trailing silence to this length.
@@ -134,14 +131,14 @@ actor MLXTranscriber {
         let message = String(
             format: "timing: audio %.2fs · vad %.0fms · generate %.0fms"
                 + " · prompt %d tok · gen %d tok @ %.1f tok/s"
-                + " · peak %.2f GB\n",
+                + " · peak %.2f GB",
             Double(audio.count) / Fixed.sampleRate,
             generateStarted.timeIntervalSince(vadStarted) * 1000,
             finished.timeIntervalSince(generateStarted) * 1000,
             output.promptTokens, output.generationTokens,
             output.generationTps, output.peakMemoryUsage
         )
-        FileHandle.standardError.write(Data(message.utf8))
+        Log.debug(.model, message)
         return Self.sanitize(output.text)
     }
 

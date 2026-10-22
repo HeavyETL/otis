@@ -409,9 +409,8 @@ enum MLXModelStore {
                 try Task.checkCancellation()
                 let message =
                     "xet unavailable for \(file.path) (\(error));"
-                    + " using direct download\n"
-                FileHandle.standardError
-                    .write(Data(message.utf8))
+                    + " using direct download"
+                Log.error(.model, message)
             }
         }
         try Task.checkCancellation()

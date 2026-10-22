@@ -171,8 +171,7 @@ actor ModelDownloadRegistry {
                 aggregate.completeStage()
             } catch {
                 let detail = MLXModelStore.failureDescription(for: error)
-                let message = "optional Silero VAD unavailable: \(detail)\n"
-                FileHandle.standardError.write(Data(message.utf8))
+                Log.error(.model, "optional Silero VAD unavailable: \(detail)")
             }
             let done = aggregate.done
             relay.publish(id: id, done: done, total: done)

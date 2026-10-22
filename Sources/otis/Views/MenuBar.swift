@@ -824,9 +824,7 @@ final class MenuBar: NSObject {
     }
 
     private func modelItemClicked(_ choice: ModelSpec) {
-        FileHandle.standardError.write(
-            Data("menu model selected: \(choice.id)\n".utf8)
-        )
+        Log.notice(.ui, "menu model selected: \(choice.id)")
         onAction?(.modelChanged(choice))
     }
 

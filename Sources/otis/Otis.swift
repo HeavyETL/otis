@@ -28,8 +28,8 @@ import Sparkle
             Double(components.seconds) * 1_000
             + Double(components.attoseconds) / 1_000_000_000_000_000
         let line = String(
-            format: "startup: +%.1fms %@\n", milliseconds, event)
-        FileHandle.standardError.write(Data(line.utf8))
+            format: "startup: +%.1fms %@", milliseconds, event)
+        Log.notice(.startup, line)
     }
 
     private static func processAge(at wallTime: Date) -> Duration? {
@@ -370,7 +370,7 @@ import Sparkle
         onboardingModel: OnboardingModel
     ) async {
         let warmStart = ContinuousClock.now
-        FileHandle.standardError.write(Data("warm-up: started\n".utf8))
+        Log.notice(.startup, "warm-up: started")
         StartupTiming.mark("warm-up started")
         do {
             try await modelLifecycle.prepareInitialActivation()
@@ -379,8 +379,7 @@ import Sparkle
             let milliseconds =
                 elapsed.components.seconds * 1_000 + elapsed.components
                 .attoseconds / 1_000_000_000_000_000
-            FileHandle.standardError.write(
-                Data("warm-up: completed in \(milliseconds)ms\n".utf8))
+            Log.notice(.startup, "warm-up: completed in \(milliseconds)ms")
             StartupTiming.mark("warm-up completed")
             warmUpReady = true
             startDaemonIfReady()

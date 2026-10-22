@@ -43,7 +43,13 @@ main
 - [x] source cleanup for public
 - [x] mouse button mode
 - [1/2] expanded model support
+- [] recover lost transcription, history
+    - transcript drop down
+    - copy last recording
+    - copy entire transcript (how to limit?)
 - [] language picker
+- [x] staging logs
+- [x] benchmarks
 
 
 refactor
@@ -101,8 +107,4 @@ parked
 - [] ~~having two of the daemon process up (non issue maybe?)~~
 - [] ~~send on release mode?~~ nah, just not worth it imo
 - [] ~~fix airpod mic off stutter and audio levels changing in airpod recording mode~~ bluetooth protocol limitation; hands free profile profile mandates low-quality audio and auto gain when mic is active. 
-- [] ~~recover lost transcription, history~~ not meaningful feature (no kb hist)
-    - transcript drop down
-    - copy last recording
-    - copy entire transcript (how to limit?)
 
