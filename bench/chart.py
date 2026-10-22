@@ -65,7 +65,7 @@ def main():
         # catalog markers larger and underneath so a coincident candidate stays visible
         ax.scatter(x, y, s=230 if r["catalog"] else 110, marker=MARK.get(r["family"], "o"), color=c,
                    edgecolor="black" if r["id"] in fk else c, linewidth=1.6, zorder=3 if r["catalog"] else 4)
-        sub = fmt_size(r["size_bytes"]) + (f"  (.bark {r['bark_bytes'] / 1e6:.0f} MB)" if r.get("bark_bytes") else "")
+        sub = fmt_size(r["size_bytes"]) + (f"  ({r['note']})" if r.get("note") else "")
         texts.append(ax.text(x, y, f"{r['label']} · {r['avg']:.2f}%\n{sub}", fontsize=10.5, color=c,
                              fontweight="bold" if r["catalog"] else "normal", ha="center", va="center", zorder=5,
                              bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none", alpha=.85)))
@@ -83,7 +83,7 @@ def main():
     ax.set_xticklabels([fmt_size(t * 1e6) for t in ticks])
     ax.minorticks_off()
     ax.grid(True, alpha=.3)
-    ax.set_xlabel("Download size (bytes on disk of the model folder, log scale)")
+    ax.set_xlabel("Size on disk, log scale (catalog: pinned files Otis downloads; candidates: unpacked MLX folder)")
     ax.set_ylabel(f"WER % (mean of {' and '.join(sets)})  — better ↑")
     fig.suptitle("Otis catalog vs candidates: WER vs size", fontsize=18, fontweight="bold", y=.975)
     pads = sorted({(r["family"], r["pad_s"]) for r in rows if r["pad_s"]})

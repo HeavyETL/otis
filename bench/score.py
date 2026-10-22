@@ -86,7 +86,7 @@ def main():
         summary[name] = {
             "id": name, "label": meta.get("label", name), "catalog": meta.get("catalog"),
             "engine": meta.get("engine"), "family": meta.get("family", meta.get("engine")),
-            "size_bytes": meta.get("size_bytes"), "bark_bytes": meta.get("bark_bytes"),
+            "size_bytes": meta.get("size_bytes"), "note": meta.get("note"),
             "pad_s": head.get("pad_s"), "wer": {}, "ci": {},
             "p50_ms": sorted(c["latency_s"] * 1000 for c in cl)[len(cl) // 2],
             "peak_mlx_gb": max([head["mlx_peak_gb"]] + [c["mlx_peak_gb"] for c in cl]),

@@ -1,5 +1,5 @@
 #!/bin/sh
-# ASR benchmark: fetch clips/models -> build+run otis-bench -> score [-> chart].
+# ASR benchmark: build runner -> fetch clips/models -> run otis-bench -> score [-> chart].
 # Writes bench/results/YYYY-MM-DD-<models>-<sets>.md (+ .json, + .png with --chart).
 # See bench/README.md.
 #
@@ -36,25 +36,32 @@ fi
 # Resolve groups (all = Otis catalog from Registry.swift + Bark candidates).
 IDS=$(uv run --quiet bench/fetch.py --list --models "$MODELS")
 
-echo "== fetch"
-set -- --models "$MODELS" --sets "$SETS"
-[ -n "$LOCAL" ] && set -- "$@" --local "$LOCAL"
-uv run --quiet bench/fetch.py "$@"
-
-echo "== build otis-bench"
+echo "== build otis-bench, bark-unpack"
 # Same transitive pins as the app; a fresh resolve does not compile.
+# Built before fetch: fetch.py needs bark-unpack for catalog models that
+# declare an unpack step (ModelArtifact.unpack).
 cp Package.resolved bench/runner/Package.resolved
 LOG=$CACHE/runner-build.log
-if ! (cd bench/runner && xcodebuild -scheme otis-bench -configuration Release \
-    -destination 'platform=macOS,arch=arm64' \
-    -derivedDataPath "$CACHE/runner-xcode" \
-    -skipPackagePluginValidation -skipMacroValidation \
-    -quiet build) > "$LOG" 2>&1; then
-    echo "bench: xcodebuild failed:" >&2
-    tail -20 "$LOG" >&2
-    exit 1
-fi
+mkdir -p "$CACHE"
+: > "$LOG"
+for SCHEME in otis-bench bark-unpack; do
+    if ! (cd bench/runner && xcodebuild -scheme "$SCHEME" -configuration Release \
+        -destination 'platform=macOS,arch=arm64' \
+        -derivedDataPath "$CACHE/runner-xcode" \
+        -skipPackagePluginValidation -skipMacroValidation \
+        -quiet build) >> "$LOG" 2>&1; then
+        echo "bench: xcodebuild $SCHEME failed:" >&2
+        tail -20 "$LOG" >&2
+        exit 1
+    fi
+done
 BIN=$CACHE/runner-xcode/Build/Products/Release/otis-bench
+UNPACK=$CACHE/runner-xcode/Build/Products/Release/bark-unpack
+
+echo "== fetch"
+set -- --models "$MODELS" --sets "$SETS" --bark-unpack "$UNPACK"
+[ -n "$LOCAL" ] && set -- "$@" --local "$LOCAL"
+uv run --quiet bench/fetch.py "$@"
 
 DATE=$(date +%Y-%m-%d)
 TAG=$DATE-$(echo "$MODELS" | tr , _)-$(echo "$SETS" | tr , _)
@@ -73,7 +80,8 @@ for M in $IDS; do
     echo "== run $M ($ENGINE, pad $PAD s)"
     # One process per model, sequential, so memory figures are per model.
     # A failing model is reported by score.py, not fatal for the others.
-    if ! "$BIN" "$ENGINE" "$CACHE/models/$M" "$MANIFEST" "$PAD" "$RUNS/$M.jsonl" \
+    DIR=$(jq -er .model_dir "$META")
+    if ! "$BIN" "$ENGINE" "$DIR" "$MANIFEST" "$PAD" "$RUNS/$M.jsonl" \
         $TOK 2>"$RUNS/$M.log"; then
         echo "bench: $M failed, see $RUNS/$M.log" >&2
     fi

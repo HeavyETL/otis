@@ -47,7 +47,8 @@ BARK_REPOS = {
               "Bark 3.0 Clean", 0.0),
 }
 BARK_FILES = ["model.bark", "bark_loader.py", "bark_mlx.py", "NOTICE", "mlx/*"]
-CANDIDATES = [f"{fam}-{kind}" for fam in BARK_REPOS for kind in ("fp16", "4bit")]
+# clean-4bit is in the Otis catalog now (bark-3.0-clean-4bit), so not a candidate.
+CANDIDATES = ["bark-fp16", "bark-4bit", "clean-fp16"]
 LONG_SECONDS = [120, 300, 600]
 
 
@@ -79,12 +80,14 @@ def catalog():
         body = art[m.start():]
         nxt = body.find("func ", 5)
         helpers[m.group(1)] = names(body[: nxt if nxt > 0 else None])
-    artifacts, art_names = {}, {}
+    artifacts, art_names, unpacks = {}, {}, {}
     for m in re.finditer(r"static let (\w+)\s*=\s*ModelArtifact\(", art):
         blk = _block(art, m.end() - 1)
         files = names(blk) + [f for h in re.findall(r"(\w+Files)\(", blk) for f in helpers[h]]
         key = (q("repository", blk), q("revision", blk))
         artifacts[key] = files
+        u = re.search(r"unpack:\s*\.(\w+)", blk)
+        unpacks[key] = u.group(1) if u else None
         art_names[m.group(1)] = key
     # tokenizer(for:) switch: case "a", "b": artifactName
     tok_fn = art[art.index("func tokenizer(for"):]
@@ -93,6 +96,9 @@ def catalog():
     for ids, var in re.findall(r"case ((?:\"[^\"]+\"(?:,\s*)?)+):\s*(\w+)", tok_fn):
         for i in re.findall(r'"([^"]+)"', ids):
             tokenizer_of[i] = art_names[var]
+
+    # ModelArtifact.Unpack: case -> output subdirectory (`case .bark4Bit: "mlx-4bit"`)
+    unpack_dirs = dict(re.findall(r'case \.(\w+):\s*"([^"]+)"', (CATALOG_DIR / "ModelArtifact.swift").read_text()))
 
     out = {}
     for m in re.finditer(r"ModelSpec\(", reg):
@@ -104,6 +110,13 @@ def catalog():
                 "tokenizer": None}
         if not spec["files"]:
             sys.exit(f"fetch: no ModelArtifact for {repo}@{rev}")
+        if unpacks[(repo, rev)]:
+            kind = unpacks[(repo, rev)]
+            bits = re.fullmatch(r"bark(\d+)Bit", kind)
+            if not bits or kind not in unpack_dirs:
+                sys.exit(f"fetch: unsupported unpack .{kind} for {mid}")
+            spec["unpack"] = {"kind": kind, "bits": int(bits.group(1)), "dir": unpack_dirs[kind]}
+            spec["family"] = "clean" if repo.endswith("-Clean") else "bark"
         if mid in tokenizer_of:
             trepo, trev = tokenizer_of[mid]
             spec["tokenizer"] = {"repo": trepo, "revision": trev, "files": artifacts[(trepo, trev)]}
@@ -319,24 +332,48 @@ def visible_bytes(d: Path):
                if p.is_file() and not any(part.startswith(".") for part in p.relative_to(d).parts))
 
 
-def fetch_models(models, specs):
-    """Each model folder gets .bench.json (engine, pad, tokenizer cache, size) for bench.sh/score/chart."""
+def swift_unpack(tool: Path, src: Path, out: Path, bits: int, rev: str):
+    """bench/runner bark-unpack (same algorithm as the app's BarkUnpacker), atomic + idempotent."""
+    marker = out / ".complete"
+    if marker.exists() and marker.read_text().strip() == f"{rev} bits={bits}":
+        return
+    if not tool or not Path(tool).exists():
+        sys.exit(f"fetch: {out} needs unpacking; pass --bark-unpack <bench/runner bark-unpack binary>")
+    tmp = out.with_name(out.name + ".tmp")
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(out, ignore_errors=True)
+    log(f"bark-unpack {src.name}/model.bark -> {out.name} (bits={bits})")
+    subprocess.run([str(tool), str(src / "model.bark"), str(tmp), "--bits", str(bits),
+                    "--mlx-dir", str(src / "mlx")], check=True)
+    (tmp / ".complete").write_text(f"{rev} bits={bits}\n")
+    tmp.replace(out)
+
+
+def fetch_models(models, specs, unpack_tool=None):
+    """Each model folder gets .bench.json (engine, pad, tokenizer cache, size, model_dir) for
+    bench.sh/score/chart. size_bytes = what Otis downloads (catalog) or the unpacked folder (candidates)."""
     MODELS.mkdir(parents=True, exist_ok=True)
     for m in models:
         s = dict(specs[m])
         dest = MODELS / m
+        model_dir = dest
         if s["catalog"]:
             snapshot(s["repo"], s["revision"], dest, s["files"])
             # bytes Otis downloads for this model (its artifact file list)
             s["size_bytes"] = sum((dest / f).stat().st_size for f in s["files"])
             if s["tokenizer"]:
                 s["tokenizer_cache"] = str(tokenizer_cache(s["tokenizer"]))
+            if s.get("unpack"):
+                u = s["unpack"]
+                model_dir = dest / u["dir"]  # same subdirectory the app uses
+                swift_unpack(unpack_tool, dest, model_dir, u["bits"], s["revision"])
+                s["note"] = f"unpacked {visible_bytes(model_dir) / 1e6:.0f} MB"
         else:
             src = snapshot(s["repo"], s["revision"], MODELS / f"{s['family']}-src", s["files"])
             unpack(src, dest, s["bits"], s["revision"])
             s["size_bytes"] = visible_bytes(dest)
-            s["bark_bytes"] = (src / "model.bark").stat().st_size
-        s["dir"] = str(dest)
+            s["note"] = f".bark {(src / 'model.bark').stat().st_size / 1e6:.0f} MB"
+        s["model_dir"] = str(model_dir)
         write_atomic(dest / ".bench.json", json.dumps(s, indent=1).encode())
         log(f"{m}: ready")
 
@@ -351,6 +388,7 @@ def main():
     ap.add_argument("--sets", default="librispeech,ami", help="librispeech,ami,long,local")
     ap.add_argument("--local", help="folder of *.wav + same-name *.txt (implies set 'local')")
     ap.add_argument("--list", action="store_true", help="print resolved model ids, one per line, and exit")
+    ap.add_argument("--bark-unpack", help="bench/runner bark-unpack binary, for catalog models with an unpack step")
     a = ap.parse_args()
     models = resolve_models(a.models, specs)
     if a.list:
@@ -360,7 +398,7 @@ def main():
     if a.local and "local" not in sets:
         sets.append("local")
     fetch_sets(sets, a.local)
-    fetch_models(models, specs)
+    fetch_models(models, specs, a.bark_unpack)
 
 
 def resolve_models(arg, specs):

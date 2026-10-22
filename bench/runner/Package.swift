@@ -30,5 +30,7 @@ let package = Package(
             ],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        // Pure-Swift .bark unpacker (no dependencies); see bench/UNPACK.md.
+        .executableTarget(name: "bark-unpack"),
     ]
 )
