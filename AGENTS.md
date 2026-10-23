@@ -51,10 +51,15 @@ these modes, but is ignored while toggle recording is active. See
 
 **Setup…** remains available for diagnostics and permission recovery. Its
 “Permissions needed” label and red count badge appear while Microphone or
-Accessibility access is missing. Blocked or failed insertion beeps and shows
-a temporary notice. Secure Input guidance asks you to leave the password
+Accessibility access is missing. Blocked or failed insertion beeps and posts
+a macOS notification. Secure Input guidance asks you to leave the password
 field or disable Secure Keyboard Entry; other failures warn that insertion
-may be partial, so check the target before retrying.
+may be partial, so check the target before retrying. Pressing the
+recording key while the selected microphone is disconnected records
+nothing and posts a "<microphone> disconnected" notification; its
+**Switch to System Default** button changes the microphone setting and
+closes the notification. macOS asks for notification permission the first
+time one is posted.
 
 ## Models
 
@@ -181,6 +186,7 @@ Base localization before signing; other translations remain unchanged.
 
 - [Architecture](docs/architecture.md)
 - [Voice commands](docs/voice-commands.md)
+- [Bluetooth microphone](docs/bluetooth-mic-stutter.md)
 
 ## Version control
 

@@ -160,6 +160,7 @@ private final class ControllerHarness {
         case returnKey
         case escapeKey
         case beep
+        case notice(SystemNotice)
     }
 
     let capture = ControllerCapture()
@@ -174,6 +175,8 @@ private final class ControllerHarness {
     var injectionResult = TextInjector.InjectionResult.injected
     var permissionPages: [OnboardingModel.Page] = []
     var controller: DictationController!
+    var microphones: MicrophoneSelection!
+    var switchToSystemDefault: (@MainActor () -> Void)?
 
     init(lifecycle: ModelLifecycle) {
         self.lifecycle = lifecycle
@@ -224,7 +227,9 @@ final class DictationControllerTests: XCTestCase {
     private func makeHarness(
         activeModel: Bool = true,
         mode: DictationMode = .command,
-        modelID: String = "whisper-base.en"
+        modelID: String = "whisper-base.en",
+        micUID: String? = nil,
+        micName: String? = nil
     ) async throws -> ControllerHarness {
         let model = try XCTUnwrap(Registry.find(modelID))
         let lifecycle = ModelLifecycle(
@@ -254,20 +259,25 @@ final class DictationControllerTests: XCTestCase {
         dependencies.pressReturn = { harness.record(.returnKey) }
         dependencies.pressEscape = { harness.record(.escapeKey) }
         dependencies.beep = { harness.record(.beep) }
+        dependencies.notify = { harness.record(.notice($0)) }
+        dependencies.observeSwitchToSystemDefault = {
+            harness.switchToSystemDefault = $0
+        }
         let silence = harness.silence
         dependencies.waitForSilenceCheck = { try await silence.wait() }
+        harness.microphones = MicrophoneSelection(
+            uid: micUID,
+            name: micName,
+            loadDevices: { [] },
+            observeDeviceChanges: false
+        )
         harness.controller = try DictationController(
             modelLifecycle: lifecycle,
             menuBar: nil,
             source: .fn,
             modeSwitch: .shift,
             mode: mode,
-            microphones: MicrophoneSelection(
-                uid: nil,
-                name: nil,
-                loadDevices: { [] },
-                observeDeviceChanges: false
-            ),
+            microphones: harness.microphones,
             onPermissionLost: { harness.permissionPages.append($0) },
             makeOverlay: { nil },
             dependencies: dependencies
@@ -538,7 +548,46 @@ final class DictationControllerTests: XCTestCase {
         await harness.drain()
 
         XCTAssertEqual(harness.controller.state, .idle)
-        XCTAssertEqual(harness.events, [.insert("hello"), .beep])
+        XCTAssertEqual(
+            harness.events,
+            [.insert("hello"), .beep, .notice(.injectionBlocked)]
+        )
+    }
+
+    func testPressWithDisconnectedMicNotifiesWithoutRecording()
+        async throws {
+        let harness = try await makeHarness(
+            micUID: "buds",
+            micName: "AirPods"
+        )
+        // The mic was prepared while connected, then disappeared.
+        harness.capture.session?.isCurrent = false
+        harness.capture.failure = .preferredDeviceUnavailable
+        let prepared = harness.capture.sessions.count
+
+        harness.press(samples: [1])
+
+        XCTAssertEqual(harness.capture.sessions.count, prepared)
+        XCTAssertNotEqual(harness.controller.state, .recording)
+        XCTAssertEqual(
+            harness.events,
+            [.notice(.microphoneDisconnected(name: "AirPods"))]
+        )
+    }
+
+    func testSwitchToSystemDefaultActionUnpinsMicrophone() async throws {
+        let harness = try await makeHarness(
+            micUID: "buds",
+            micName: "AirPods"
+        )
+        harness.defaults.set("buds", forKey: "micDeviceUID")
+
+        let action = try XCTUnwrap(harness.switchToSystemDefault)
+        action()
+
+        XCTAssertNil(harness.capture.requestedUIDs.last ?? nil)
+        XCTAssertNil(harness.defaults.string(forKey: "micDeviceUID"))
+        XCTAssertNil(harness.microphones.snapshot.selectedUID)
     }
 
     func testStopCommandEscapesWithoutInserting() async throws {
@@ -604,7 +653,10 @@ final class DictationControllerTests: XCTestCase {
         await fulfillment(of: [failure], timeout: 1)
 
         XCTAssertEqual(harness.controller.state, .recording)
-        XCTAssertEqual(harness.events, [.insert("First"), .beep])
+        XCTAssertEqual(
+            harness.events,
+            [.insert("First"), .beep, .notice(.injectionFailed)]
+        )
         harness.injectionResult = .injected
         await harness.transcripts.answer(2, .success("Next send"))
         harness.capture.session?.samples = [2]
@@ -615,7 +667,8 @@ final class DictationControllerTests: XCTestCase {
         XCTAssertEqual(harness.controller.state, .idle)
         XCTAssertEqual(
             harness.events,
-            [.insert("First"), .beep, .insert("next"), .returnKey]
+            [.insert("First"), .beep, .notice(.injectionFailed),
+             .insert("next"), .returnKey]
         )
     }
 

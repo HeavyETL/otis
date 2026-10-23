@@ -52,9 +52,6 @@ final class DictationOverlay {
     }
     private var window: NSPanel?
     private var pillWindow: NSPanel?
-    private var noticeWindow: NSPanel?
-    private var noticeDismissal: Task<Void, Never>?
-    private var noticeGeneration = 0
     private let model = OverlayModel()
     /// Bumped on every transition so stale animation completions bail
     /// instead of hiding a window a newer press has already re-shown.
@@ -116,7 +113,6 @@ final class DictationOverlay {
     func stop() {
         guard !stopped else { return }
         stopped = true
-        dismissInjectionNotice()
         let center = NSWorkspace.shared.notificationCenter
         observerTokens.forEach { center.removeObserver($0) }
         observerTokens.removeAll()
@@ -170,7 +166,6 @@ final class DictationOverlay {
     /// show() call recreates the panel lazily.
     func invalidatePanel() {
         guard !stopped else { return }
-        dismissInjectionNotice()
         generation += 1
         dotDeadline = nil
         window?.orderOut(nil)
@@ -225,91 +220,6 @@ final class DictationOverlay {
         syncPillWindow(on: screen)
     }
 
-    func showInjectionFailure(_ result: TextInjector.InjectionResult) {
-        guard !stopped else { return }
-        let title: String
-        let message: String
-        switch result {
-        case .injected:
-            return
-        case .blocked:
-            title = "Secure Input blocked dictation"
-            message = "Leave the password field or disable Secure Keyboard "
-                + "Entry, then try again."
-        case .failed:
-            title = "Dictation could not be fully inserted"
-            message = "Check the text in the target app before trying again."
-        }
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
-            return
-        }
-        noticeDismissal?.cancel()
-        noticeGeneration += 1
-        let gen = noticeGeneration
-
-        if noticeWindow == nil {
-            let panel = NSPanel(
-                contentRect: .zero,
-                styleMask: [.borderless, .nonactivatingPanel],
-                backing: .buffered,
-                defer: false
-            )
-            panel.isFloatingPanel = true
-            panel.level = .statusBar
-            panel.isOpaque = false
-            panel.backgroundColor = .clear
-            panel.hasShadow = false
-            panel.ignoresMouseEvents = true
-            panel.collectionBehavior = [
-                .canJoinAllSpaces, .stationary,
-                .ignoresCycle, .fullScreenAuxiliary,
-            ]
-            panel.hidesOnDeactivate = false
-            noticeWindow = panel
-        }
-        guard let panel = noticeWindow else { return }
-        let host = NSHostingView(rootView: InjectionFailureNotice(
-            title: title,
-            message: message
-        ))
-        let size = host.fittingSize
-        let top = min(
-            screen.visibleFrame.maxY,
-            screen.frame.maxY - screen.safeAreaInsets.top
-        )
-        panel.setFrame(
-            NSRect(
-                x: screen.frame.midX - size.width / 2,
-                y: top - size.height - 8,
-                width: size.width,
-                height: size.height
-            ),
-            display: false
-        )
-        host.frame = NSRect(origin: .zero, size: size)
-        host.autoresizingMask = [.width, .height]
-        panel.contentView = host
-        panel.orderFrontRegardless()
-
-        noticeDismissal = Task { @MainActor [weak self] in
-            do {
-                try await Task.sleep(for: .seconds(6))
-            } catch {
-                return
-            }
-            guard let self, self.noticeGeneration == gen else { return }
-            self.dismissInjectionNotice()
-        }
-    }
-
-    private func dismissInjectionNotice() {
-        noticeGeneration += 1
-        noticeDismissal?.cancel()
-        noticeDismissal = nil
-        noticeWindow?.orderOut(nil)
-        noticeWindow?.close()
-        noticeWindow = nil
-    }
     var isPanelAllocated: Bool {
         window != nil
     }
@@ -670,38 +580,6 @@ final class OverlayModel: ObservableObject {
         wingHeight = 24
         position = .zero
         resetLevels()
-    }
-}
-
-private struct InjectionFailureNotice: View {
-    let title: String
-    let message: String
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            VStack(spacing: 8) {
-                LogoMark(size: 20)
-                    .foregroundStyle(.white)
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.yellow)
-                    .font(.system(size: 12))
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text(message)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.85))
-            }
-            .fixedSize(horizontal: false, vertical: true)
-        }
-        .padding(14)
-        .frame(width: 360, alignment: .leading)
-        .background(.black, in: RoundedRectangle(cornerRadius: 16))
-        .shadow(color: .black.opacity(0.25), radius: 4, y: 1)
-        .padding(8)
-        .allowsHitTesting(false)
     }
 }
 

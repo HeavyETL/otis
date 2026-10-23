@@ -84,6 +84,10 @@ final class DictationController {
         var pressReturn: () -> Void = TextInjector.pressReturn
         var pressEscape: () -> Void = TextInjector.pressEscape
         var beep: () -> Void = NSSound.beep
+        var notify: (SystemNotice) -> Void = SystemNotifier.post
+        var observeSwitchToSystemDefault:
+            (@escaping @MainActor () -> Void) -> Void =
+            SystemNotifier.observeSwitchToSystemDefault
         var waitForSilenceCheck: () async throws -> Void = {
             try await Task.sleep(for: .milliseconds(200))
         }
@@ -186,6 +190,9 @@ final class DictationController {
         }
         menuBar?.onAction = { [weak self] action in
             self?.handle(action)
+        }
+        dependencies.observeSwitchToSystemDefault { [weak self] in
+            self?.handle(.micChanged(uid: nil, name: nil))
         }
         modelLifecycle.onPhase = { [weak self] phase in
             self?.applyModelPhase(phase)
@@ -448,6 +455,9 @@ final class DictationController {
                 if case Recorder.CaptureError.preferredDeviceUnavailable
                     = error {
                     microphones.refresh()
+                    dependencies.notify(.microphoneDisconnected(
+                        name: microphones.snapshot.displayName
+                    ))
                 }
                 gesture.recordingLost()
                 Log.error(.mic, "capture failed: \(error)")
@@ -585,11 +595,8 @@ final class DictationController {
         generation += 1
         overlay?.setToggle(false)
         Log.notice(.dictation, "◉ toggle dictation off")
+        logCapture(samples)
         if !samples.isEmpty {
-            let seconds =
-                Double(samples.count)
-                    / Fixed.sampleRate
-            Log.notice(.dictation, String(format: "captured %.2fs", seconds))
             state = .transcribing
             enqueueTranscription(samples)
         } else {
@@ -618,6 +625,7 @@ final class DictationController {
         overlay?.setToggle(false)
         let samples = capture.stop()
         generation += 1
+        logCapture(samples)
         guard !samples.isEmpty else {
             overlay?.hide()
             state = .idle
@@ -625,6 +633,15 @@ final class DictationController {
         }
         state = .transcribing
         enqueueTranscription(samples)
+    }
+
+    /// Peak level tells a lost-audio capture (near zero) from speech the
+    /// transcriber or VAD rejected; wall time on the `→` line cannot.
+    private func logCapture(_ samples: [Float]) {
+        let seconds = Double(samples.count) / Fixed.sampleRate
+        let peak = samples.reduce(Float(0)) { max($0, abs($1)) }
+        Log.notice(.dictation,
+            String(format: "captured %.2fs · peak %.3f", seconds, peak))
     }
 
     private func enqueueTranscription(
@@ -712,7 +729,7 @@ final class DictationController {
                         }
                     case .blocked, .failed:
                         dependencies.beep()
-                        overlay?.showInjectionFailure(result)
+                        dependencies.notify(Self.notice(for: result))
                     }
                 } else {
                     if job.generation == generation {
@@ -734,7 +751,7 @@ final class DictationController {
                         }
                     case .blocked, .failed:
                         dependencies.beep()
-                        overlay?.showInjectionFailure(result)
+                        dependencies.notify(Self.notice(for: result))
                     }
                 }
             }
@@ -746,6 +763,12 @@ final class DictationController {
                 state = .idle
             }
         }
+    }
+
+    private static func notice(
+        for result: TextInjector.InjectionResult
+    ) -> SystemNotice {
+        result == .blocked ? .injectionBlocked : .injectionFailed
     }
 
     private func logProcessed(

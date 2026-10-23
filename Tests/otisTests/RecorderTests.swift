@@ -276,6 +276,86 @@ final class RecorderTests: XCTestCase {
     }
 
     @MainActor
+    func testPressWithMissingPinnedMicFailsWithoutBuilding() {
+        let factory = FakeRecordingSessionFactory()
+        let devices = FakeDeviceWatcher()
+        devices.available = true
+        let capture = makeCapture(
+            factory: factory,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+        factory.sessions[0].isCurrent = false
+        devices.available = false
+        let builds = factory.requestedUIDs.count
+
+        XCTAssertThrowsError(try capture.start()) { error in
+            guard case Recorder.CaptureError.preferredDeviceUnavailable
+                = error
+            else { return XCTFail("unexpected \(error)") }
+        }
+        XCTAssertEqual(factory.requestedUIDs.count, builds)
+        XCTAssertEqual(devices.activeCount, 1)
+    }
+
+    @MainActor
+    func testPinnedMicAppearingAfterListChangeIsPreparedOnRecheck() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .preferredDeviceUnavailable
+        let checks = CheckQueue()
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+        factory.failure = nil
+
+        // Listed without an input stream yet: the list change misses it.
+        devices.handlers[0]()
+        XCTAssertTrue(factory.sessions.isEmpty)
+        XCTAssertEqual(checks.pending.count, 1)
+        checks.runAll()
+        XCTAssertTrue(factory.sessions.isEmpty)
+
+        // The input stream appears; no further list change is posted.
+        devices.available = true
+        checks.runAll()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.requestedUIDs.last, "buds")
+        XCTAssertEqual(devices.activeCount, 0)
+        XCTAssertTrue(checks.pending.isEmpty)
+        try capture.start()
+        XCTAssertEqual(factory.sessions[0].startCount, 1)
+    }
+
+    @MainActor
+    func testPinnedMicRechecksStopAtLimitAndOnNewListChange() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .preferredDeviceUnavailable
+        let checks = CheckQueue()
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler,
+            deviceWatcher: devices.watcher
+        )
+        capture.setPreferredDevice(uid: "buds")
+
+        devices.handlers[0]()
+        devices.handlers[0]()
+        // The first chain's pending check is superseded.
+        checks.runAll()
+        XCTAssertEqual(checks.pending.count, 1)
+        for _ in 1..<Fixed.micDeviceRecheckLimit {
+            checks.runAll()
+        }
+        XCTAssertTrue(checks.pending.isEmpty)
+        XCTAssertEqual(factory.requestedUIDs.count, 1)
+    }
+
+    @MainActor
     private final class CheckQueue {
         var pending: [(TimeInterval, @MainActor () -> Void)] = []
 
@@ -344,13 +424,13 @@ final class RecorderTests: XCTestCase {
         )
         try capture.start()
         _ = capture.stop()
-        // A quick warm restart must not let the old check fire.
+        // The next press must not let the old check fire on its session.
         try capture.start()
         let staleCheck = checks.pending.removeFirst()
         staleCheck.1()
 
-        XCTAssertEqual(factory.sessions.count, 1)
-        XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[1].shutdownCount, 0)
     }
 
     @MainActor
@@ -541,6 +621,24 @@ final class RecorderTests: XCTestCase {
         XCTAssertEqual(factory.sessions.count, 1)
         XCTAssertEqual(factory.sessions[0].beginCount, 2)
         XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+    }
+
+    @MainActor
+    func testSessionThatNeverDeliveredAudioIsNotReusedWarm() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.nextHasDeliveredAudio = false
+        let capture = makeCapture(factory: factory)
+        try capture.start()
+        let dead = factory.sessions[0]
+        // Released before the first-buffer check could fire.
+        _ = capture.stop()
+
+        XCTAssertEqual(dead.shutdownCount, 1)
+        XCTAssertEqual(factory.sessions.count, 2)
+        factory.sessions[1].hasDeliveredAudio = true
+        try capture.start()
+        XCTAssertEqual(dead.beginCount, 1)
+        XCTAssertEqual(factory.sessions[1].beginCount, 1)
     }
 
     @MainActor

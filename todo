@@ -90,6 +90,7 @@ bugs
 - [x] if model store deleted they dont redownload?
 - [x] connected airpods during toggle mode on made the app hang and unclickable in menu bar (not reproduced after thread leak fix)
 - [x] disconnect airpod and daemon crashes and closes (MLX stream thread leak in toggle VAD)
+- [] disconnect air pods. Turn off Bluetooth. Connect air pods back. Same microphone selected. Doesn't work
 
 
 command mode (intersting problem to solve)

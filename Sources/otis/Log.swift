@@ -40,7 +40,8 @@ enum Log {
         echo(message)
     }
 
-    /// `label` is public; `text` is dictated or typed content.
+    /// `label` is public; `text` is user content: dictation, typed text,
+    /// device names and UIDs (Bluetooth UIDs carry the MAC address).
     static func userText(_ category: Category, _ label: String, _ text: String) {
         let logger = loggers[category]!
         if showsUserText {

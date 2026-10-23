@@ -60,6 +60,62 @@ enum AudioDevices {
         deviceID(forUID: uid) != nil
     }
 
+    /// Every device CoreAudio reports, including ones `inputs()` filters
+    /// out, so a log shows why a pinned UID failed to resolve.
+    static func describeAll() -> String {
+        var address = address(kAudioHardwarePropertyDevices)
+        let systemObject = AudioObjectID(kAudioObjectSystemObject)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(
+            systemObject, &address, 0, nil, &size
+        ) == noErr, size > 0 else { return "none" }
+        var ids = [AudioDeviceID](
+            repeating: 0,
+            count: Int(size) / MemoryLayout<AudioDeviceID>.size
+        )
+        guard AudioObjectGetPropertyData(
+            systemObject, &address, 0, nil, &size, &ids
+        ) == noErr else { return "none" }
+        return ids.map { id in
+            let uid = stringProperty(id, kAudioDevicePropertyDeviceUID) ?? "?"
+            let name = stringProperty(id, kAudioObjectPropertyName) ?? "?"
+            let alive = uint32Property(id, kAudioDevicePropertyDeviceIsAlive)
+                .map(String.init) ?? "?"
+            return "[\(id) \(name) uid=\(uid) in=\(inputChannelCount(id))"
+                + " pickable=\(isPickable(id)) alive=\(alive)]"
+        }.joined(separator: " ")
+    }
+
+    /// Name and transport (`blue`, `bltn`, `usb `, `virt`, ...) for logs.
+    static func label(_ id: AudioDeviceID) -> String {
+        let name = stringProperty(id, kAudioObjectPropertyName) ?? "?"
+        guard let transport = uint32Property(
+            id, kAudioDevicePropertyTransportType
+        ) else { return "\(name) (?)" }
+        let bytes = withUnsafeBytes(of: transport.bigEndian) { Array($0) }
+        let code = String(bytes: bytes, encoding: .ascii) ?? "\(transport)"
+        return "\(name) (\(code))"
+    }
+
+    /// Device-side state for Bluetooth experiments: the nominal rate and
+    /// whether any process has its IO running (e.g. HFP mic open).
+    static func probe(_ id: AudioDeviceID) -> String {
+        var address = address(kAudioDevicePropertyNominalSampleRate)
+        var size = UInt32(MemoryLayout<Float64>.size)
+        var rate: Float64 = 0
+        let rateStatus = AudioObjectGetPropertyData(
+            id, &address, 0, nil, &size, &rate
+        )
+        let running = uint32Property(
+            id, kAudioDevicePropertyDeviceIsRunningSomewhere
+        )
+        return String(
+            format: "nominal %@ · running-somewhere %@",
+            rateStatus == noErr ? String(format: "%.0f", rate) : "?",
+            running.map(String.init) ?? "?"
+        )
+    }
+
     static func addDeviceListListener(
         queue: DispatchQueue,
         handler: @escaping () -> Void

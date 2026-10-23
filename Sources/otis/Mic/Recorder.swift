@@ -105,6 +105,8 @@ struct RecordingDeviceWatcher {
         _ onChange: @escaping @Sendable () -> Void
     ) -> (() -> Void)?
     var isAvailable: (_ uid: String) -> Bool
+    /// Every CoreAudio device, for logs when the pinned mic is missing.
+    var describeDevices: () -> String = { "" }
 
     static let live = RecordingDeviceWatcher(
         install: { onChange in
@@ -119,7 +121,8 @@ struct RecordingDeviceWatcher {
                 )
             }
         },
-        isAvailable: { AudioDevices.containsDevice(uid: $0) }
+        isAvailable: { AudioDevices.containsDevice(uid: $0) },
+        describeDevices: { AudioDevices.describeAll() }
     )
 }
 
@@ -360,6 +363,11 @@ final class Recorder {
     nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
     private let deviceWatcher: RecordingDeviceWatcher
     nonisolated(unsafe) private var cancelDeviceWatch: (() -> Void)?
+    /// Bumped on every device-list change and watch stop, so only the
+    /// latest recheck chain runs.
+    private var deviceRecheckID = 0
+    /// Last device dump logged for a missing pinned mic.
+    private var lastMissingDevices: String?
 
     init(
         onLevel: ((Float) -> Void)? = nil,
@@ -441,16 +449,51 @@ final class Recorder {
     }
 
     private func preferredDeviceListChanged() {
-        guard state == .idle else { return }
-        if let uid = preferredDeviceUID, !deviceWatcher.isAvailable(uid) {
+        deviceRecheckID += 1
+        checkPreferredDevice(recheck: 0, id: deviceRecheckID)
+    }
+
+    private func checkPreferredDevice(recheck: Int, id: Int) {
+        guard id == deviceRecheckID, cancelDeviceWatch != nil else { return }
+        guard state == .idle else {
+            Log.notice(.mic, "◌ mic device check skipped · state \(state)")
             return
         }
+        if let uid = preferredDeviceUID, !deviceWatcher.isAvailable(uid) {
+            if recheck == 0 {
+                logMissingDevice(uid, context: "after device change")
+            }
+            guard recheck < Fixed.micDeviceRecheckLimit else {
+                Log.notice(.mic, "◌ pinned mic still missing, rechecks done")
+                return
+            }
+            scheduleCheck(Fixed.micDeviceRecheckDelay) { [weak self] in
+                self?.checkPreferredDevice(recheck: recheck + 1, id: id)
+            }
+            return
+        }
+        // Already-building repeats are no-ops in prepare(); log only once.
+        if pendingBuildGeneration == nil {
+            Log.notice(.mic,
+                "◌ pinned mic available, preparing (recheck \(recheck))")
+        }
         prepare()
+    }
+
+    /// One reconnect posts several list changes with the same devices.
+    private func logMissingDevice(_ uid: String, context: String) {
+        let devices = deviceWatcher.describeDevices()
+        guard devices != lastMissingDevices else { return }
+        lastMissingDevices = devices
+        Log.userText(.mic, "◌ pinned mic missing \(context) · ",
+            "want \(uid) · have \(devices)")
     }
 
     private func stopDeviceWatch() {
         cancelDeviceWatch?()
         cancelDeviceWatch = nil
+        deviceRecheckID += 1
+        lastMissingDevices = nil
     }
 
     /// Builds the engine without starting it, off the main thread: a build
@@ -555,6 +598,8 @@ final class Recorder {
                 watchForPreferredDevice()
                 schedulePrepareRetry()
             case CaptureError.preferredDeviceUnavailable:
+                logMissingDevice(preferredDeviceUID ?? "default",
+                    context: "on prepare")
                 watchForPreferredDevice()
             default:
                 stopDeviceWatch()
@@ -639,6 +684,14 @@ final class Recorder {
                 pendingBuildGeneration = nil
                 Log.notice(.mic, "◌ mic prepare still pending, building cold")
             }
+        }
+
+        // A cold build waits behind queued teardowns and prepares on main;
+        // with the device gone it can block for seconds only to fail.
+        if let uid = preferredDeviceUID, !deviceWatcher.isAvailable(uid) {
+            Log.notice(.mic, "◌ pinned mic missing, press skipped build")
+            watchForPreferredDevice()
+            throw CaptureError.preferredDeviceUnavailable
         }
 
         let createStarted = Date()
@@ -761,6 +814,15 @@ final class Recorder {
         guard state == .recording, let session else { return [] }
         let captured = session.finishCapture()
         silenceCheckID += 1
+        // A press shorter than the first-buffer deadline cancels the
+        // silence check, so a dead engine would otherwise be reused warm
+        // and record nothing on every press until the warm window ends.
+        guard session.hasDeliveredAudio else {
+            Log.notice(.mic, "◌ mic never delivered audio, rebuilding")
+            invalidateSession(discard: false)
+            prepare()
+            return captured
+        }
         state = .warm
         scheduleWarmExpiration(generation: generation)
         return captured
@@ -968,8 +1030,9 @@ private final class LiveRecordingSession: RecordingSession {
     }
 
     var staleDescription: String {
-        "built \(String(describing: builtSignature))"
-            + " now \(Self.signature(of: input))"
+        let now = Self.signature(of: input)
+        let built = builtSignature.map(Self.describe) ?? "none"
+        return "built \(built) now \(Self.describe(now))"
     }
 
     var hasDeliveredAudio: Bool {
@@ -996,12 +1059,15 @@ private final class LiveRecordingSession: RecordingSession {
         self.input = input
 
         if let preferredDeviceID = inputSelection.preferredDeviceID {
+            Self.probeBluetooth("before bind", preferredDeviceID)
             try Self.applyPreferredDevice(
                 id: preferredDeviceID,
                 to: input
             )
         }
+        Self.probeBluetooth("bound", input)
         engine.prepare()
+        Self.probeBluetooth("engine.prepare", input)
         // Bluetooth inputs flip between idle and call-mode rates while we
         // build; installTap with a stale rate throws an ObjC exception
         // Swift cannot catch. Re-reading right before the tap narrows the
@@ -1040,10 +1106,12 @@ private final class LiveRecordingSession: RecordingSession {
         // tap binds; the tap closure captures self, so set lets first.
         let signature = Self.signature(of: input)
         isBluetooth = Self.isBluetooth(device: signature.device)
-        firstBufferDeadline = Recorder.firstBufferDeadline(
-            tapFrames: Self.tapFrames,
-            sampleRate: inputFormat.sampleRate
-        )
+        firstBufferDeadline = isBluetooth
+            ? Fixed.micFirstBufferTimeoutBluetooth
+            : Recorder.firstBufferDeadline(
+                tapFrames: Self.tapFrames,
+                sampleRate: inputFormat.sampleRate
+            )
         builtSignature = signature
 
         // Only the call goes in the block: an ObjC exception unwinds Swift
@@ -1069,6 +1137,16 @@ private final class LiveRecordingSession: RecordingSession {
             throw Recorder.CaptureError.inputFormatUnstable
         }
         tapInstalled = true
+        Self.probeBluetooth("tap installed", input)
+        // A rate flip can land after the build returns; sample it later too.
+        let probedDevice = Self.signature(of: input).device
+        for delay in [0.3, 1.0] {
+            DispatchQueue.global(qos: .utility).asyncAfter(
+                deadline: .now() + delay
+            ) {
+                Self.probeBluetooth("built +\(delay)s", probedDevice)
+            }
+        }
         if let preferredDeviceUID,
            AudioDevices.containsDevice(uid: preferredDeviceUID) {
             deviceListObserver = AudioDevices.addDeviceListListener(
@@ -1088,9 +1166,9 @@ private final class LiveRecordingSession: RecordingSession {
             let signature = Self.signature(of: self.input)
             let message = String(
                 format: "◌ engine config change · settled %d · running %d"
-                    + " · device %u @ %.0f Hz x%u",
+                    + " · %@",
                 settled ? 1 : 0, self.engine.isRunning ? 1 : 0,
-                signature.device, signature.sampleRate, signature.channels
+                Self.describe(signature)
             )
             Log.notice(.mic, message)
             guard settled else { return }
@@ -1112,6 +1190,14 @@ private final class LiveRecordingSession: RecordingSession {
         let device: AudioDeviceID
         let sampleRate: Double
         let channels: AVAudioChannelCount
+    }
+
+    private static func describe(_ signature: InputSignature) -> String {
+        String(
+            format: "device %u %@ @ %.0f Hz x%u",
+            signature.device, AudioDevices.label(signature.device),
+            signature.sampleRate, signature.channels
+        )
     }
 
     private static func signature(of input: AVAudioInputNode) -> InputSignature {
@@ -1167,6 +1253,7 @@ private final class LiveRecordingSession: RecordingSession {
         }
         do {
             try engine.start()
+            Self.probeBluetooth("engine.start", input)
         } catch {
             settledLock.withLock { _settled = true }
             throw Recorder.CaptureError.engineStartFailed(error)
@@ -1175,6 +1262,7 @@ private final class LiveRecordingSession: RecordingSession {
 
     func pause() {
         engine.stop()
+        Self.probeBluetooth("engine.stop", input)
     }
 
     /// Diagnostic: hardware timestamp of the first buffer relative to
@@ -1264,7 +1352,28 @@ private final class LiveRecordingSession: RecordingSession {
     }
 
     func shutdown() {
+        let device = Self.signature(of: input).device
+        Self.probeBluetooth("before teardown", device)
         tearDown(logRelease: true)
+        Self.probeBluetooth("after teardown", device)
+    }
+
+    /// Experiment: which build stage flips a Bluetooth input into its
+    /// call-mode rate. Logs only for Bluetooth devices.
+    private static func probeBluetooth(
+        _ stage: String,
+        _ input: AVAudioInputNode
+    ) {
+        probeBluetooth(stage, signature(of: input).device)
+    }
+
+    private static func probeBluetooth(
+        _ stage: String,
+        _ device: AudioDeviceID
+    ) {
+        guard isBluetooth(device: device) else { return }
+        Log.notice(.mic, "◌ bt probe · \(stage) · device \(device) · "
+            + AudioDevices.probe(device))
     }
 
     private func tearDown(logRelease: Bool) {
