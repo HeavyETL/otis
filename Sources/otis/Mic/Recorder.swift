@@ -2,6 +2,7 @@ import AVFoundation
 import AppKit
 import Accelerate
 import Foundation
+import OtisObjC
 
 struct DetectionAudio: Sendable {
     let startSample: Int
@@ -354,6 +355,8 @@ final class Recorder {
     /// belonging to an earlier press or session is a no-op.
     private var silenceCheckID = 0
     private(set) var generation = 0
+    /// Re-prepares scheduled since the last successful prepare.
+    private var prepareRetries = 0
     nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
     private let deviceWatcher: RecordingDeviceWatcher
     nonisolated(unsafe) private var cancelDeviceWatch: (() -> Void)?
@@ -536,6 +539,7 @@ final class Recorder {
             }
             session = built
             state = .prepared
+            prepareRetries = 0
             stopDeviceWatch()
             let message = String(
                 format: "◌ mic prepared in %.0fms (off-main)",
@@ -547,12 +551,44 @@ final class Recorder {
             // Both clear up when the device list settles (a reconnecting
             // Bluetooth mic flaps its rate); other errors will not.
             switch error {
-            case CaptureError.preferredDeviceUnavailable,
-                 CaptureError.inputFormatUnstable:
+            case CaptureError.inputFormatUnstable:
+                watchForPreferredDevice()
+                schedulePrepareRetry()
+            case CaptureError.preferredDeviceUnavailable:
                 watchForPreferredDevice()
             default:
                 stopDeviceWatch()
             }
+        }
+    }
+
+    /// A flapping Bluetooth rate may never post a device-list change, so
+    /// the watch alone could leave the next press to build cold.
+    private func schedulePrepareRetry() {
+        guard prepareRetries < Fixed.micPrepareRetryLimit else {
+            Log.notice(.mic, "◌ mic prepare retries exhausted")
+            return
+        }
+        prepareRetries += 1
+        let expected = generation
+        scheduleCheck(Fixed.micPrepareRetryDelay) { [weak self] in
+            guard let self, self.generation == expected,
+                  self.state == .idle, self.pendingBuildGeneration == nil
+            else { return }
+            Log.notice(.mic, "◌ mic prepare retry \(self.prepareRetries)")
+            self.prepare()
+        }
+    }
+
+    /// The rate can flip between the format read and installTap; one
+    /// immediate rebuild usually lands on the settled rate.
+    private func makeSessionRetryingUnstableFormat() throws
+        -> any RecordingSession {
+        do {
+            return try makeSession()
+        } catch CaptureError.inputFormatUnstable {
+            Log.notice(.mic, "◌ mic format unstable, rebuilding cold once")
+            return try makeSession()
         }
     }
 
@@ -607,7 +643,7 @@ final class Recorder {
 
         let createStarted = Date()
         do {
-            let newSession = try makeSession()
+            let newSession = try makeSessionRetryingUnstableFormat()
             session = newSession
             stopDeviceWatch()
             try newSession.start()
@@ -1010,13 +1046,27 @@ private final class LiveRecordingSession: RecordingSession {
         )
         builtSignature = signature
 
-        input.installTap(
-            onBus: 0,
-            bufferSize: Self.tapFrames,
-            format: inputFormat
-        ) { [weak self] buffer, when in
-            self?.logReady(buffer, when)
-            pipeline.consume(buffer)
+        // Only the call goes in the block: an ObjC exception unwinds Swift
+        // frames without their ARC releases, so keep the leak bounded.
+        do {
+            try OTSObjC.catchException {
+                input.installTap(
+                    onBus: 0,
+                    bufferSize: Self.tapFrames,
+                    format: inputFormat
+                ) { [weak self] buffer, when in
+                    self?.logReady(buffer, when)
+                    pipeline.consume(buffer)
+                }
+            }
+        } catch {
+            let info = (error as NSError).userInfo
+            let name = info["OTSExceptionName"] as? String ?? "?"
+            let reason = info["OTSExceptionReason"] as? String ?? "?"
+            Log.error(.mic, "◌ installTap raised \(name): \(reason)")
+            // The rate moved under us; never reuse this engine.
+            tearDown(logRelease: false)
+            throw Recorder.CaptureError.inputFormatUnstable
         }
         tapInstalled = true
         if let preferredDeviceUID,

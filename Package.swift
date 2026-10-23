@@ -27,9 +27,13 @@ let package = Package(
         ),
     ],
     targets: [
+        // Tiny ObjC shim: Swift cannot catch NSException. Used to wrap
+        // AVAudioInputNode.installTap, which raises on a format race.
+        .target(name: "OtisObjC"),
         .executableTarget(
             name: "otis",
             dependencies: [
+                "OtisObjC",
                 .product(name: "Sparkle", package: "Sparkle"),
                 .product(name: "MLXAudioSTT", package: "mlx-audio-swift"),
                 .product(name: "MLXAudioVAD", package: "mlx-audio-swift"),
@@ -58,7 +62,7 @@ let package = Package(
         ),
         .testTarget(
             name: "otisTests",
-            dependencies: ["otis"],
+            dependencies: ["otis", "OtisObjC"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
     ]

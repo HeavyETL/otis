@@ -111,6 +111,8 @@ private final class FakeRecordingSessionFactory {
     var requestedUIDs: [String?] = []
     var sessions: [FakeRecordingSession] = []
     var failure: Recorder.CaptureError?
+    /// Thrown one per build, before `failure`.
+    var failures: [Recorder.CaptureError] = []
     var nextIsStale = false
     var onMake: (() -> Void)?
 
@@ -121,6 +123,9 @@ private final class FakeRecordingSessionFactory {
             }
             self.requestedUIDs.append(uid)
             self.onMake?()
+            if !self.failures.isEmpty {
+                throw self.failures.removeFirst()
+            }
             if let failure = self.failure {
                 throw failure
             }
@@ -1536,6 +1541,118 @@ final class RecorderTests: XCTestCase {
         devices.handlers[0]()
         XCTAssertEqual(factory.requestedUIDs.count, 2)
         XCTAssertEqual(devices.activeCount, 0)
+    }
+
+    @MainActor
+    func testUnstableFormatPrepareRetriesAfterDelayBoundedToLimit() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .inputFormatUnstable
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+        XCTAssertEqual(factory.requestedUIDs.count, 1)
+        for retry in 1...Fixed.micPrepareRetryLimit {
+            XCTAssertEqual(checks.pending.count, 1)
+            XCTAssertGreaterThanOrEqual(checks.pending[0].0, 0.3)
+            checks.runAll()
+            XCTAssertEqual(factory.requestedUIDs.count, 1 + retry)
+        }
+        XCTAssertTrue(checks.pending.isEmpty)
+    }
+
+    @MainActor
+    func testSuccessfulPrepareResetsUnstableRetryCount() throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.failures = [.inputFormatUnstable, .inputFormatUnstable]
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+        checks.runAll()
+        checks.runAll()
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertTrue(checks.pending.isEmpty)
+
+        // A device change drops the prepared session; the full budget is
+        // available again.
+        factory.failure = .inputFormatUnstable
+        factory.sessions[0].configurationChanged?()
+        let before = factory.requestedUIDs.count
+        for _ in 0..<Fixed.micPrepareRetryLimit {
+            XCTAssertEqual(checks.pending.count, 1)
+            checks.runAll()
+        }
+        XCTAssertTrue(checks.pending.isEmpty)
+        XCTAssertEqual(
+            factory.requestedUIDs.count,
+            before + Fixed.micPrepareRetryLimit
+        )
+    }
+
+    @MainActor
+    func testPendingPrepareRetryIsNoOpAfterGenerationChange() {
+        let factory = FakeRecordingSessionFactory()
+        factory.failure = .inputFormatUnstable
+        let checks = CheckQueue()
+        let devices = FakeDeviceWatcher()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler,
+            deviceWatcher: devices.watcher
+        )
+        capture.prepare()
+        XCTAssertEqual(checks.pending.count, 1)
+
+        factory.failure = nil
+        devices.handlers[0]()
+        XCTAssertEqual(factory.sessions.count, 1)
+        let builds = factory.requestedUIDs.count
+
+        checks.runAll()
+        XCTAssertEqual(factory.requestedUIDs.count, builds)
+        XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
+    }
+
+    @MainActor
+    func testPressDuringPendingRetryRebuildsColdOnceOnUnstableFormat()
+        throws {
+        let factory = FakeRecordingSessionFactory()
+        factory.failures = [.inputFormatUnstable, .inputFormatUnstable]
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+        XCTAssertEqual(checks.pending.count, 1)
+
+        try capture.start()
+        XCTAssertEqual(factory.requestedUIDs.count, 3)
+        XCTAssertEqual(factory.sessions.count, 1)
+        XCTAssertEqual(factory.sessions[0].beginCount, 1)
+
+        // The stale retry must not rebuild under the recording.
+        let retry = checks.pending.removeFirst()
+        retry.1()
+        XCTAssertEqual(factory.requestedUIDs.count, 3)
+    }
+
+    @MainActor
+    func testSecondUnstableColdBuildSurfacesError() {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        factory.failure = .inputFormatUnstable
+        XCTAssertThrowsError(try capture.start()) { error in
+            guard case Recorder.CaptureError.inputFormatUnstable = error
+            else { return XCTFail("unexpected \(error)") }
+        }
+        XCTAssertEqual(factory.requestedUIDs.count, 2)
+        XCTAssertTrue(factory.sessions.isEmpty)
     }
 
     func testWarmWindowUsesBluetoothWindowForBluetoothSessions() {

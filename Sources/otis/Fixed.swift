@@ -17,6 +17,12 @@ enum Fixed {
     /// buffers.
     static let micFirstBufferTimeout: TimeInterval = 0.3
 
+    /// A Bluetooth input flipping between idle and call-mode rates settles
+    /// within a few hundred ms; re-prepare after this, a bounded number of
+    /// times, since each build glitches Bluetooth playback.
+    static let micPrepareRetryDelay: TimeInterval = 0.3
+    static let micPrepareRetryLimit = 3
+
     /// Captures shorter than this are padded with silence before hitting
     /// the transcriber, which returns empty transcripts for clips under ~1s.
     static let minClipSeconds: Double = 1.2
