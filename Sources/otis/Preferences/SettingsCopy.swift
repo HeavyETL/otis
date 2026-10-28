@@ -94,6 +94,26 @@ enum SettingsCopy {
         }
     }
 
+    enum History {
+        static let title = "History"
+        static let subtitle = "Recent transcripts, kept on this Mac."
+        static let empty = "No transcripts yet."
+        static let copy = "Copy"
+        static let clear = "Clear History"
+        static let heard = "Heard:"
+        static let send = "\u{23CE} Send"
+        static let escape = "\u{238B} Escape"
+        static let dropped = "Nothing typed"
+        static let keepLastLabel = "Keep last"
+        static let entryLimitField = "Entry limit"
+        static let today = "Today"
+        static let yesterday = "Yesterday"
+
+        static func keepLast(_ count: Int) -> String {
+            "Keep last \(count) transcripts"
+        }
+    }
+
     enum Updates {
         static let automaticUpdates =
             "Automatically download and install updates in the future"

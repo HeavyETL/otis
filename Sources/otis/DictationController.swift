@@ -115,6 +115,7 @@ final class DictationController {
     private let menuBar: MenuBar?
     private let dependencies: Dependencies
     private let microphones: MicrophoneSelection
+    private let history: TranscriptHistory
     var preferencesModel: PreferencesModel?
     var onOpenPreferences: ((PreferencesDestination) -> Void)?
     private let onPermissionLost: (OnboardingModel.Page) -> Void
@@ -138,6 +139,7 @@ final class DictationController {
         modeSwitch: KeybindingListener.KeyBinding,
         mode: DictationMode,
         microphones: MicrophoneSelection,
+        history: TranscriptHistory,
         onPermissionLost: @escaping (OnboardingModel.Page) -> Void,
         makeOverlay: @MainActor () -> DictationOverlay? = {
             DictationOverlay()
@@ -147,6 +149,7 @@ final class DictationController {
         self.modelLifecycle = modelLifecycle
         self.menuBar = menuBar
         self.microphones = microphones
+        self.history = history
         self.onPermissionLost = onPermissionLost
         self.mode = mode
         self.dependencies = dependencies
@@ -700,6 +703,10 @@ final class DictationController {
 
             let outcome = TextProcessor.process(
                 text, mode: job.mode
+            )
+            history.record(
+                raw: text, mode: job.mode,
+                outcome: job.mode == .verbatim ? nil : outcome
             )
 
             switch outcome {

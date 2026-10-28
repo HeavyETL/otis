@@ -3,7 +3,7 @@
 /// untouched but honors the send terminator; command
 /// runs the full voice-command layer (symbol replacement
 /// plus terminators).
-enum DictationMode: String, CaseIterable {
+enum DictationMode: String, CaseIterable, Codable, Sendable {
     case verbatim
     case dictation
     case command

@@ -19,6 +19,7 @@ final class MenuBar: NSObject {
     // status line as a native item would widen every badge row. View rows
     // do not count as titles.
     private let stateLabel: NSMenuItem
+    private let history: TranscriptHistory
     private let stateView = StateRowView()
     // Persistent model rows keep identity while an open menu receives ticks.
     private var modelItems: [String: NSMenuItem] = [:]
@@ -35,6 +36,7 @@ final class MenuBar: NSObject {
     private let loginView: LoginRowView
     private let loginItem = NSMenuItem()
     private var checkForUpdatesView: MenuRowView?
+    private var copyLastView: MenuRowView?
     private var setupView: MenuRowView?
     private var permissionTimer: Timer?
     private var canCheckForUpdatesObservation: NSKeyValueObservation?
@@ -84,11 +86,13 @@ final class MenuBar: NSObject {
         modeSwitch: KeybindingListener.KeyBinding = .key23,
         mode: DictationMode,
         microphones: MicrophoneSelection,
+        history: TranscriptHistory,
         updater: SPUUpdater?
     ) {
         self.init(
             loginItem: loginItem, model: model, source: source,
             modeSwitch: modeSwitch, mode: mode, microphones: microphones,
+            history: history,
             updater: updater, menu: NSMenu(),
             statusItem: NSStatusBar.system.statusItem(
                 withLength: NSStatusItem.variableLength
@@ -105,6 +109,7 @@ final class MenuBar: NSObject {
         modeSwitch: KeybindingListener.KeyBinding = .key23,
         mode: DictationMode,
         microphones: MicrophoneSelection,
+        history: TranscriptHistory,
         updater: SPUUpdater?,
         menu: NSMenu,
         statusItem: NSStatusItem?,
@@ -121,6 +126,7 @@ final class MenuBar: NSObject {
         self.modeSwitch = modeSwitch
         self.mode = mode
         self.microphones = microphones
+        self.history = history
         self.updater = updater
         self.statusItem = statusItem
         StartupTiming.mark("menu-bar item created")
@@ -358,6 +364,7 @@ final class MenuBar: NSObject {
         checkForUpdatesView?.setEnabled(
             updater?.canCheckForUpdates ?? false
         )
+        copyLastView?.setEnabled(history.last?.copyText != nil)
         resizeCustomRows(in: menu)
     }
 
@@ -426,6 +433,26 @@ final class MenuBar: NSObject {
             checkForUpdatesView = updatesView
             menu.addItem(updates)
         }
+        let historyView = MenuRowView(
+            title: "History…",
+            icon: Self.symbol("clock.arrow.circlepath"),
+            onClick: { [weak self] in self?.openHistoryClicked() }
+        )
+        let historyItem = NSMenuItem()
+        historyItem.view = historyView
+        menu.addItem(historyItem)
+        // Entries load asynchronously after the menu is built, so
+        // rebuild() refreshes enablement on every open.
+        let copyLastView = MenuRowView(
+            title: "Copy Last",
+            icon: Self.symbol("doc.on.doc"),
+            enabled: history.last?.copyText != nil,
+            onClick: { [weak self] in self?.copyLastClicked() }
+        )
+        let copyLast = NSMenuItem()
+        copyLast.view = copyLastView
+        menu.addItem(copyLast)
+        self.copyLastView = copyLastView
         let prefsView = MenuRowView(
             title: "Preferences...",
             value: "",
@@ -885,6 +912,16 @@ final class MenuBar: NSObject {
 
     private func openModelsPreferencesClicked() {
         openPreferences(.models)
+    }
+
+    private func openHistoryClicked() {
+        openPreferences(.history)
+    }
+
+    private func copyLastClicked() {
+        menu.cancelTracking()
+        guard let text = history.last?.copyText else { return }
+        TranscriptClipboard.copy(text)
     }
 
     private func openPreferencesClicked() {

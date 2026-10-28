@@ -176,6 +176,7 @@ private final class ControllerHarness {
     var permissionPages: [OnboardingModel.Page] = []
     var controller: DictationController!
     var microphones: MicrophoneSelection!
+    var history: TranscriptHistory!
     var switchToSystemDefault: (@MainActor () -> Void)?
 
     init(lifecycle: ModelLifecycle) {
@@ -271,6 +272,15 @@ final class DictationControllerTests: XCTestCase {
             loadDevices: { [] },
             observeDeviceChanges: false
         )
+        let historyDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        harness.history = TranscriptHistory(
+            fileURL: historyDir.appendingPathComponent("history.json"),
+            defaults: harness.defaults
+        )
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: historyDir)
+        }
         harness.controller = try DictationController(
             modelLifecycle: lifecycle,
             menuBar: nil,
@@ -278,6 +288,7 @@ final class DictationControllerTests: XCTestCase {
             modeSwitch: .shift,
             mode: mode,
             microphones: harness.microphones,
+            history: harness.history,
             onPermissionLost: { harness.permissionPages.append($0) },
             makeOverlay: { nil },
             dependencies: dependencies
@@ -552,6 +563,25 @@ final class DictationControllerTests: XCTestCase {
             harness.events,
             [.insert("hello"), .beep, .notice(.injectionBlocked)]
         )
+        let entry = try XCTUnwrap(harness.history.last)
+        XCTAssertEqual(harness.history.entries.count, 1)
+        XCTAssertEqual(entry.raw, "Hello send")
+        XCTAssertEqual(entry.mode, .command)
+        XCTAssertEqual(entry.outcome, .inject(body: "hello", send: true))
+    }
+
+    func testVerbatimTranscriptRecordedWithoutOutcome() async throws {
+        let harness = try await makeHarness(mode: .verbatim)
+        await harness.transcripts.answer(1, .success("Hello send"))
+
+        harness.hold(samples: [1])
+        await harness.drain()
+
+        let entry = try XCTUnwrap(harness.history.last)
+        XCTAssertEqual(entry.raw, "Hello send")
+        XCTAssertEqual(entry.mode, .verbatim)
+        XCTAssertNil(entry.outcome)
+        XCTAssertEqual(entry.copyText, "Hello send")
     }
 
     func testPressWithDisconnectedMicNotifiesWithoutRecording()

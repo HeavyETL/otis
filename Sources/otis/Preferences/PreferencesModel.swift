@@ -5,6 +5,7 @@ enum PreferencesDestination: CaseIterable, Hashable {
     case general
     case shortcuts
     case models
+    case history
     case about
 }
 
@@ -22,6 +23,7 @@ final class PreferencesModel: ObservableObject {
         ModelMenuSnapshot
     let loginItem: LoginItemState
     let microphones: MicrophoneSelection
+    let history: TranscriptHistory
 
     var onAction: ((SettingsAction) -> Void)?
     var onRequestCapture:
@@ -33,7 +35,8 @@ final class PreferencesModel: ObservableObject {
         recordingBinding: KeybindingListener.KeyBinding,
         modeSwitchBinding: KeybindingListener.KeyBinding,
         microphones: MicrophoneSelection,
-        modelSnapshot: ModelMenuSnapshot
+        modelSnapshot: ModelMenuSnapshot,
+        history: TranscriptHistory
     ) {
         self.loginItem = loginItem
         self.mode = mode
@@ -41,6 +44,7 @@ final class PreferencesModel: ObservableObject {
         self.modeSwitchBinding = modeSwitchBinding
         self.microphones = microphones
         self.modelSnapshot = modelSnapshot
+        self.history = history
     }
 
     // MARK: - Apply (controller -> model)

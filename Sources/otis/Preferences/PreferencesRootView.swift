@@ -49,6 +49,11 @@ struct PreferencesRootView: View {
                 destination: .models
             )
             destinationLabel(
+                SettingsCopy.History.title,
+                systemImage: "clock.arrow.circlepath",
+                destination: .history
+            )
+            destinationLabel(
                 SettingsCopy.About.title,
                 systemImage: "info.circle",
                 destination: .about
@@ -94,6 +99,8 @@ struct PreferencesRootView: View {
             return SettingsCopy.Shortcuts.subtitle
         case .models:
             return SettingsCopy.Models.subtitle
+        case .history:
+            return SettingsCopy.History.subtitle
         case .about:
             return SettingsCopy.About.subtitle
         }
@@ -107,6 +114,8 @@ struct PreferencesRootView: View {
             return SettingsCopy.Shortcuts.title
         case .models:
             return SettingsCopy.Models.title
+        case .history:
+            return SettingsCopy.History.title
         case .about:
             return SettingsCopy.About.title
         }
@@ -121,6 +130,8 @@ struct PreferencesRootView: View {
             ShortcutsPreferencesView(model: model)
         case .models:
             ModelsPreferencesView(model: model)
+        case .history:
+            HistoryPreferencesView(history: model.history)
         case .about:
             AboutPreferencesView()
         }

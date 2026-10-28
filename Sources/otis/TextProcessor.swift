@@ -3,7 +3,7 @@ import Foundation
 /// Pure mapping from raw transcript + mode to an injection
 /// decision. Testable without audio, AppKit, or injection.
 enum TextProcessor {
-    enum Outcome: Equatable {
+    enum Outcome: Equatable, Codable, Sendable {
         case inject(body: String, send: Bool)
         case escape
         case drop

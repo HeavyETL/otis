@@ -1084,6 +1084,11 @@ final class OnboardingModelTests: XCTestCase {
             ),
             modelSnapshot: ModelMenuSnapshot(
                 selectedModelID: nil, activeModelID: nil
+            ),
+            history: TranscriptHistory(
+                fileURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString)
+                    .appendingPathComponent("history.json")
             )
         )
 

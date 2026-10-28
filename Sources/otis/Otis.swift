@@ -72,6 +72,8 @@ import Sparkle
         uid: UserDefaults.standard.string(forKey: "micDeviceUID"),
         name: UserDefaults.standard.string(forKey: "micDeviceName")
     )
+    private lazy var history = TranscriptHistory(
+        fileURL: TranscriptHistory.defaultFileURL())
     private var modelLifecycle: ModelLifecycle?
     private var onboardingModel: OnboardingModel?
     private var onboardingPanel: OnboardingPanel?
@@ -166,7 +168,7 @@ import Sparkle
             loginItem: loginItem,
             model: chosenModel, source: savedSource,
             modeSwitch: savedModeSwitch, mode: savedMode,
-            microphones: microphones,
+            microphones: microphones, history: history,
             updater: updaterController?.updater)
         StartupTiming.mark("MenuBar initialization complete")
         let readyModelIDs = Set(
@@ -188,7 +190,7 @@ import Sparkle
             mode: savedMode, recordingBinding: savedSource,
             modeSwitchBinding: savedModeSwitch,
             microphones: microphones,
-            modelSnapshot: initialSnapshot)
+            modelSnapshot: initialSnapshot, history: history)
         StartupTiming.mark("preferences model setup complete")
 
         self.menuBar = menuBar
@@ -446,6 +448,7 @@ import Sparkle
             modelLifecycle: modelLifecycle, menuBar: menuBar,
             source: settings.source, modeSwitch: settings.modeSwitch,
             mode: settings.mode, microphones: microphones,
+            history: history,
             onPermissionLost: { [weak self] page in
                 onboardingModel.show(page: page)
                 self?.presentOnboarding()

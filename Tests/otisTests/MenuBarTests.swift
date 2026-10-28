@@ -373,6 +373,11 @@ final class MenuBarTests: XCTestCase {
                 uid: nil, name: nil, loadDevices: { [] },
                 observeDeviceChanges: false
             ),
+            history: TranscriptHistory(
+                fileURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString)
+                    .appendingPathComponent("history.json")
+            ),
             updater: nil, menu: menu, statusItem: nil,
             checkMicrophone: {
                 Check(
