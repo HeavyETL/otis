@@ -2,24 +2,19 @@ import Foundation
 
 struct SilenceSegmenter {
     private let silenceSamples: Int
-    private let idleSamples: Int
     private var latestEndSample: Int?
     private var lastSpeechEndSample: Int?
     private var lastActivitySample: Int?
 
-    init(
-        silenceDuration: TimeInterval = Fixed.silenceDuration,
-        idleTimeout: TimeInterval = Fixed.toggleIdleTimeout
-    ) {
+    init(silenceDuration: TimeInterval = Fixed.silenceDuration) {
         silenceSamples = Int(ceil(silenceDuration * Fixed.sampleRate))
-        idleSamples = Int(ceil(idleTimeout * Fixed.sampleRate))
     }
 
-    var isIdle: Bool {
+    var idleSampleCount: Int {
         guard let latestEndSample, let lastActivitySample else {
-            return false
+            return 0
         }
-        return latestEndSample - lastActivitySample >= idleSamples
+        return latestEndSample - lastActivitySample
     }
 
     mutating func reset() {

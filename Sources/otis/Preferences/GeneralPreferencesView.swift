@@ -5,6 +5,10 @@ struct GeneralPreferencesView: View {
 
     @ObservedObject var loginItem: LoginItemState
     @ObservedObject private var microphones: MicrophoneSelection
+    @AppStorage(ToggleIdleTimeout.enabledKey)
+    private var idleTimeoutEnabled = true
+    @AppStorage(ToggleIdleTimeout.secondsKey)
+    private var idleTimeoutSeconds = ToggleIdleTimeout.defaultSeconds
 
     init(model: PreferencesModel, loginItem: LoginItemState) {
         self.model = model
@@ -30,6 +34,33 @@ struct GeneralPreferencesView: View {
             }
 
             microphoneSection
+
+            PreferencesSection(title: SettingsCopy.General.toggleRecording) {
+                Toggle(
+                    SettingsCopy.General.idleTimeoutEnabled,
+                    isOn: $idleTimeoutEnabled
+                )
+                HStack {
+                    TextField(
+                        SettingsCopy.General.idleTimeoutSeconds,
+                        value: $idleTimeoutSeconds,
+                        format: .number.grouping(.never)
+                    )
+                    .frame(width: 120)
+                    .onChange(of: idleTimeoutSeconds) { _, seconds in
+                        let clamped = ToggleIdleTimeout.clamped(seconds)
+                        if clamped != seconds {
+                            idleTimeoutSeconds = clamped
+                        }
+                    }
+                    Text(SettingsCopy.General.idleTimeoutUnit)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!idleTimeoutEnabled)
+                Text(SettingsCopy.General.idleTimeoutExplanation)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             if loginItem.isAvailable {
                 PreferencesSection(title: SettingsCopy.General.startup) {

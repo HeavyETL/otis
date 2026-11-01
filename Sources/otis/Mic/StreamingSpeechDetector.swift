@@ -18,7 +18,7 @@ actor StreamingSpeechDetector {
         pending.reserveCapacity(Self.frameSize)
     }
 
-    var isIdle: Bool { segmenter.isIdle }
+    var idleSampleCount: Int { segmenter.idleSampleCount }
 
     func process(
         _ audio: DetectionAudio,

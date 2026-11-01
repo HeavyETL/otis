@@ -21,6 +21,12 @@ enum SettingsCopy {
         static let disconnectedMicrophone =
             "The selected microphone is disconnected."
         static let disconnectedSuffix = " (disconnected)"
+        static let toggleRecording = "Toggle recording"
+        static let idleTimeoutEnabled = "Stop after no speech"
+        static let idleTimeoutSeconds = "Seconds"
+        static let idleTimeoutUnit = "seconds (minimum 30)"
+        static let idleTimeoutExplanation =
+            "Ends tap-to-toggle recording when no speech is heard for this long."
         static let startup = "Startup"
         static let launchAtLogin = "Launch at login"
     }

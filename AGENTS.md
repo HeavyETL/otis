@@ -21,7 +21,9 @@ prompts use the name **Otis Staging**.
 - **Hold to dictate:** hold the recording key while speaking, then release
   to transcribe and insert the result at the cursor.
 - **Tap to toggle:** a short tap starts hands-free recording. Pauses split
-  speech into transcribed segments; tap again to finish recording.
+  speech into transcribed segments; tap again to finish recording. By
+  default, 30 seconds without speech also finishes it; change the time
+  (minimum 30 seconds) or turn this off in **Settings → General**.
 - **Switch mode:** hold the recording key and press the mode-switch key
   (default `5`) to cycle Verbatim, Dictation, and Command. Verbatim is
   skipped while Underdog Bark 3.0 Clean is the active model.

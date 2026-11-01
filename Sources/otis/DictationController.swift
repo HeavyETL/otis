@@ -556,7 +556,10 @@ final class DictationController {
                     for boundary in boundaries {
                         self.handleSilenceSegment(through: boundary)
                     }
-                    if await detector.isIdle,
+                    if let idleLimit = ToggleIdleTimeout.samples(
+                        in: self.dependencies.defaults
+                    ),
+                       await detector.idleSampleCount >= idleLimit,
                        !Task.isCancelled,
                        self.gesture.toggleActive,
                        self.detectionGeneration == detectionGeneration {

@@ -47,5 +47,4 @@ enum Fixed {
     // Toggle dictation
     static let tapThreshold: TimeInterval = 0.3
     static let silenceDuration: TimeInterval = 0.5
-    static let toggleIdleTimeout: TimeInterval = 30
 }
