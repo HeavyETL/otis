@@ -189,6 +189,7 @@ Base localization before signing; other translations remain unchanged.
 - [Architecture](docs/architecture.md)
 - [Voice commands](docs/voice-commands.md)
 - [Bluetooth microphone](docs/bluetooth-mic-stutter.md)
+- [Pinned microphone incident](docs/pinned-microphone-incident.md)
 
 ## Version control
 

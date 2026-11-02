@@ -1082,9 +1082,14 @@ private final class LiveRecordingSession: RecordingSession {
             )
             if tapFormat != nil { break }
         }
+        let pinnedID = inputSelection.preferredDeviceID
         guard let inputFormat = tapFormat else {
+            Log.error(.mic, "◌ mic format unstable · "
+                + Self.describeBuild(input, pinned: pinnedID))
             throw Recorder.CaptureError.inputFormatUnstable
         }
+        Log.notice(.mic, "◌ mic build · "
+            + Self.describeBuild(input, pinned: pinnedID))
         let outputFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: Fixed.sampleRate,
@@ -1113,6 +1118,10 @@ private final class LiveRecordingSession: RecordingSession {
                 sampleRate: inputFormat.sampleRate
             )
         builtSignature = signature
+        if let pinnedID, signature.device != pinnedID {
+            Log.error(.mic, "◌ pinned mic not bound · "
+                + Self.describeBuild(input, pinned: pinnedID))
+        }
 
         // Only the call goes in the block: an ObjC exception unwinds Swift
         // frames without their ARC releases, so keep the leak bounded.
@@ -1171,6 +1180,11 @@ private final class LiveRecordingSession: RecordingSession {
                 Self.describe(signature)
             )
             Log.notice(.mic, message)
+            if let pinned = self.inputSelection.preferredDeviceID,
+               signature.device != pinned {
+                Log.error(.mic, "◌ pinned mic not bound · "
+                    + Self.describeBuild(self.input, pinned: pinned))
+            }
             guard settled else { return }
             // A stopped engine reports configuration changes for its own
             // build; rebuilding on those loops, and each rebuild interrupts
@@ -1197,6 +1211,26 @@ private final class LiveRecordingSession: RecordingSession {
             format: "device %u %@ @ %.0f Hz x%u",
             signature.device, AudioDevices.label(signature.device),
             signature.sampleRate, signature.channels
+        )
+    }
+
+    /// The engine's output format can differ from the hardware format and
+    /// AVAudioEngine can rebind a pinned input to the default device, so
+    /// both formats and the requested device are logged for every input.
+    private static func describeBuild(
+        _ input: AVAudioInputNode,
+        pinned: AudioDeviceID?
+    ) -> String {
+        let device = signature(of: input).device
+        let hardware = input.inputFormat(forBus: 0)
+        let output = input.outputFormat(forBus: 0)
+        return String(
+            format: "device %u %@ · %@ · hw %.0f Hz x%u · out %.0f Hz x%u"
+                + " · pinned %@",
+            device, AudioDevices.label(device), AudioDevices.probe(device),
+            hardware.sampleRate, hardware.channelCount,
+            output.sampleRate, output.channelCount,
+            pinned.map { "\($0) \(AudioDevices.label($0))" } ?? "none"
         )
     }
 
