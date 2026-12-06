@@ -1,6 +1,19 @@
 import Combine
 import CoreAudio
 import Foundation
+import IOKit
+
+/// What a press would record from, resolved at press time.
+struct MicInputStatus: Equatable {
+    let name: String
+    let isInternalMic: Bool
+    let lidClosed: Bool
+
+    /// Apple silicon MacBooks disconnect the internal mic in hardware while
+    /// the lid is closed; it then delivers only zeros. A headset on the
+    /// jack shares the built-in transport but keeps working.
+    var isLidBlocked: Bool { isInternalMic && lidClosed }
+}
 
 /// One selectable input device, identified by its CoreAudio UID. The UID is
 /// what we persist: device IDs are reassigned across reboots and replugs,
@@ -114,6 +127,81 @@ enum AudioDevices {
             rateStatus == noErr ? String(format: "%.0f", rate) : "?",
             running.map(String.init) ?? "?"
         )
+    }
+
+    static func nominalSampleRate(_ id: AudioDeviceID) -> Double? {
+        guard id != kAudioObjectUnknown else { return nil }
+        var address = address(kAudioDevicePropertyNominalSampleRate)
+        var size = UInt32(MemoryLayout<Float64>.size)
+        var rate: Float64 = 0
+        guard AudioObjectGetPropertyData(
+            id, &address, 0, nil, &size, &rate
+        ) == noErr, rate > 0 else { return nil }
+        return rate
+    }
+
+    /// Resolves the real default input: Otis itself may be bound to a
+    /// per-process CADefaultDeviceAggregate that hides the device.
+    static func inputStatus(pinnedUID: String?) -> MicInputStatus? {
+        let id = pinnedUID.map(translate(uid:)) ?? defaultInputID()
+        guard let id, id != kAudioObjectUnknown else { return nil }
+        let isInternalMic = stringProperty(id, kAudioDevicePropertyDeviceUID)
+            == "BuiltInMicrophoneDevice"
+        return MicInputStatus(
+            name: stringProperty(id, kAudioObjectPropertyName) ?? "Microphone",
+            isInternalMic: isInternalMic,
+            lidClosed: isInternalMic && isLidClosed()
+        )
+    }
+
+    static func defaultInputIsBluetooth() -> Bool {
+        guard let id = defaultInputID() else { return false }
+        let transport = uint32Property(id, kAudioDevicePropertyTransportType)
+        return transport == kAudioDeviceTransportTypeBluetooth
+            || transport == kAudioDeviceTransportTypeBluetoothLE
+    }
+
+    private static func defaultInputID() -> AudioDeviceID? {
+        uint32Property(
+            AudioObjectID(kAudioObjectSystemObject),
+            kAudioHardwarePropertyDefaultInputDevice
+        )
+    }
+
+    /// One HAL read instead of enumerating every device on the press path.
+    private static func translate(uid: String) -> AudioDeviceID? {
+        var address = address(kAudioHardwarePropertyTranslateUIDToDevice)
+        var cfUID = uid as CFString
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
+        let status = withUnsafePointer(to: &cfUID) { uidPointer in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                UInt32(MemoryLayout<CFString>.size),
+                uidPointer,
+                &size,
+                &id
+            )
+        }
+        guard status == noErr, id != kAudioObjectUnknown else { return nil }
+        return id
+    }
+
+    static func isLidClosed() -> Bool {
+        let service = IOServiceGetMatchingService(
+            kIOMainPortDefault,
+            IOServiceMatching("IOPMrootDomain")
+        )
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        let value = IORegistryEntryCreateCFProperty(
+            service,
+            "AppleClamshellState" as CFString,
+            kCFAllocatorDefault,
+            0
+        )?.takeRetainedValue()
+        return value as? Bool ?? false
     }
 
     static func addDeviceListListener(

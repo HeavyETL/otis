@@ -21,6 +21,8 @@ private final class FakeRecordingSession: RecordingSession {
     nonisolated var hasDeliveredAudio = true
     nonisolated var isStale = false
     nonisolated var firstBufferDeadline = Fixed.micFirstBufferTimeout
+    nonisolated var zeroInputSeconds: Double?
+    nonisolated var deadSignalWindow = Fixed.micDeadSignalWindow
     var startCount = 0
     var pauseCount = 0
     var startFailure: Error?
@@ -489,22 +491,27 @@ final class RecorderTests: XCTestCase {
         XCTAssertEqual(factory.sessions[0].shutdownCount, 0)
     }
 
-    func testTapFormatRequiresMatchingHardwareRate() throws {
-        let hardware48 = try XCTUnwrap(AVAudioFormat(
-            standardFormatWithSampleRate: 48_000, channels: 1
-        ))
-        let output24 = try XCTUnwrap(AVAudioFormat(
+    func testTapFormatUsesHardwareFormatWhenDeviceAgrees() throws {
+        let hardware24 = try XCTUnwrap(AVAudioFormat(
             standardFormatWithSampleRate: 24_000, channels: 1
         ))
-        let output48 = try XCTUnwrap(AVAudioFormat(
-            standardFormatWithSampleRate: 48_000, channels: 2
+
+        XCTAssertEqual(
+            Recorder.tapFormat(hardware: hardware24, deviceRate: 24_000),
+            hardware24
+        )
+        XCTAssertEqual(
+            Recorder.tapFormat(hardware: hardware24, deviceRate: nil),
+            hardware24
+        )
+    }
+
+    func testTapFormatRejectsRateTheDeviceNoLongerRuns() throws {
+        let stale = try XCTUnwrap(AVAudioFormat(
+            standardFormatWithSampleRate: 48_000, channels: 1
         ))
 
-        XCTAssertNil(Recorder.tapFormat(hardware: hardware48, output: output24))
-        XCTAssertEqual(
-            Recorder.tapFormat(hardware: hardware48, output: output48),
-            output48
-        )
+        XCTAssertNil(Recorder.tapFormat(hardware: stale, deviceRate: 24_000))
     }
 
     private func makeInputBuffer(
@@ -1766,6 +1773,291 @@ final class RecorderTests: XCTestCase {
         XCTAssertEqual(Recorder.warmWindow(for: nil), Fixed.micWarmWindow)
     }
 
+
+    private func signature(
+        device: AudioDeviceID = 106,
+        rate: Double
+    ) -> MicInputSignature {
+        MicInputSignature(device: device, sampleRate: rate, channels: 1)
+    }
+
+    func testStoppedEngineRateOnlyFlipDoesNotRebuild() {
+        XCTAssertFalse(MicRebuildPolicy.shouldRebuild(
+            built: signature(rate: 48000),
+            current: signature(rate: 24000),
+            engineRunning: false
+        ))
+        XCTAssertFalse(MicRebuildPolicy.shouldRebuild(
+            built: signature(rate: 48000),
+            current: signature(rate: 48000),
+            engineRunning: false
+        ))
+    }
+
+    func testStoppedEngineDeviceChangeRebuilds() {
+        XCTAssertTrue(MicRebuildPolicy.shouldRebuild(
+            built: signature(device: 106, rate: 48000),
+            current: signature(device: 42, rate: 48000),
+            engineRunning: false
+        ))
+        XCTAssertTrue(MicRebuildPolicy.shouldRebuild(
+            built: nil,
+            current: signature(rate: 48000),
+            engineRunning: false
+        ))
+    }
+
+    func testRunningEngineRateChangeRebuilds() {
+        XCTAssertTrue(MicRebuildPolicy.shouldRebuild(
+            built: signature(rate: 48000),
+            current: signature(rate: 24000),
+            engineRunning: true
+        ))
+    }
+
+    func testRateFlipSequenceRebuildsAtMostLimit() {
+        var limiter = MicRebuildLimiter(limit: 3, window: 10)
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        var rebuilds = 0
+        // The logged storm: a config change every 170ms for one window.
+        for step in 0..<58 {
+            let rate: Double = step.isMultiple(of: 2) ? 24000 : 48000
+            let now = start.addingTimeInterval(Double(step) * 0.17)
+            let wanted = MicRebuildPolicy.shouldRebuild(
+                built: signature(rate: 48000),
+                current: signature(rate: rate),
+                engineRunning: true
+            )
+            if wanted, limiter.allow(now: now) { rebuilds += 1 }
+        }
+        XCTAssertEqual(rebuilds, 3)
+    }
+
+    func testRebuildLimiterResetsAfterWindowAndOnReset() {
+        var limiter = MicRebuildLimiter(limit: 3, window: 10)
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        for _ in 0..<3 { XCTAssertTrue(limiter.allow(now: start)) }
+        XCTAssertFalse(limiter.allow(now: start.addingTimeInterval(9.9)))
+        XCTAssertTrue(limiter.allow(now: start.addingTimeInterval(10)))
+        limiter.reset()
+        let later = start.addingTimeInterval(10)
+        XCTAssertTrue(limiter.allow(now: later))
+        XCTAssertTrue(limiter.allow(now: later))
+    }
+
+    @MainActor
+    func testRepeatedConfigChangesStopRebuildingUntilPress() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        capture.prepare()
+        for _ in 0..<10 {
+            factory.sessions.last?.configurationChanged?()
+        }
+        XCTAssertEqual(factory.sessions.count, 1 + Fixed.micAutoRebuildLimit)
+
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 2 + Fixed.micAutoRebuildLimit)
+        XCTAssertEqual(factory.sessions.last?.startCount, 1)
+    }
+
+    @MainActor
+    func testExactZeroInputDropsRecordingAndInvalidatesSession() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        var deadCount = 0
+        capture.onDeadInput = { deadCount += 1 }
+        capture.prepare()
+        let session = factory.sessions[0]
+        factory.nextSamples = [0.5]
+
+        try capture.start()
+        session.zeroInputSeconds = Fixed.micDeadSignalWindow
+        checks.runAll()
+
+        XCTAssertEqual(deadCount, 1)
+        XCTAssertEqual(session.discardCount, 1)
+        XCTAssertEqual(session.shutdownCount, 1)
+        XCTAssertEqual(capture.stop(), [])
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 2)
+        XCTAssertEqual(factory.sessions[1].startCount, 1)
+    }
+
+    @MainActor
+    func testShortZeroRunRechecksUntilWindowFills() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        var deadCount = 0
+        capture.onDeadInput = { deadCount += 1 }
+        capture.prepare()
+        let session = factory.sessions[0]
+
+        try capture.start()
+        session.zeroInputSeconds = 0.2
+        checks.runAll()
+        XCTAssertEqual(deadCount, 0)
+        XCTAssertEqual(checks.pending.count, 1)
+        XCTAssertEqual(checks.pending[0].0, Fixed.micDeadSignalWindow)
+
+        session.zeroInputSeconds = 0.7
+        checks.runAll()
+        XCTAssertEqual(deadCount, 1)
+    }
+
+    @MainActor
+    func testQuietButNonzeroInputKeepsRecording() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        var deadCount = 0
+        capture.onDeadInput = { deadCount += 1 }
+        capture.prepare()
+        factory.sessions[0].samplesOnBegin = [0.0001]
+
+        try capture.start()
+        factory.sessions[0].zeroInputSeconds = nil
+        checks.runAll()
+
+        XCTAssertEqual(deadCount, 0)
+        XCTAssertTrue(checks.pending.isEmpty)
+        XCTAssertEqual(capture.stop(), [0.0001])
+    }
+
+    @MainActor
+    func testStalledZeroInputStopsRecheckingAtLimit() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        capture.prepare()
+
+        try capture.start()
+        factory.sessions[0].zeroInputSeconds = 0.1
+        var runs = 0
+        while !checks.pending.isEmpty, runs < 100 {
+            checks.runAll()
+            runs += 1
+        }
+        XCTAssertEqual(runs, 1 + Fixed.micDeadSignalChecks)
+    }
+
+    @MainActor
+    func testReleaseBeforeCheckDropsDeadRecording() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        var deadCount = 0
+        capture.onDeadInput = { deadCount += 1 }
+        capture.prepare()
+        let session = factory.sessions[0]
+        session.samplesOnBegin = [0, 0]
+
+        try capture.start()
+        session.zeroInputSeconds = Fixed.micDeadSignalWindow
+
+        XCTAssertEqual(capture.stop(), [])
+        XCTAssertEqual(deadCount, 1)
+        XCTAssertEqual(session.shutdownCount, 1)
+        try capture.start()
+        XCTAssertEqual(factory.sessions.count, 2)
+    }
+
+    @MainActor
+    func testShortZeroReleaseStaysWarm() throws {
+        let factory = FakeRecordingSessionFactory()
+        let capture = makeCapture(factory: factory)
+        var deadCount = 0
+        capture.onDeadInput = { deadCount += 1 }
+        capture.prepare()
+        let session = factory.sessions[0]
+
+        try capture.start()
+        session.zeroInputSeconds = Fixed.micDeadSignalWindow / 2
+        _ = capture.stop()
+
+        XCTAssertEqual(deadCount, 0)
+        XCTAssertEqual(session.shutdownCount, 0)
+    }
+
+    @MainActor
+    func testBluetoothStartupSilenceUsesLongerWindow() throws {
+        let factory = FakeRecordingSessionFactory()
+        let checks = CheckQueue()
+        let capture = makeCapture(
+            factory: factory,
+            scheduleCheck: checks.scheduler
+        )
+        var deadCount = 0
+        capture.onDeadInput = { deadCount += 1 }
+        capture.prepare()
+        let session = factory.sessions[0]
+        session.deadSignalWindow = Fixed.micDeadSignalWindowBluetooth
+
+        try capture.start()
+        session.zeroInputSeconds = 0.9
+        checks.runAll()
+        XCTAssertEqual(deadCount, 0)
+        XCTAssertEqual(
+            checks.pending.first?.0,
+            Fixed.micDeadSignalWindowBluetooth
+        )
+
+        session.zeroInputSeconds = nil
+        checks.runAll()
+        XCTAssertEqual(deadCount, 0)
+        XCTAssertEqual(session.shutdownCount, 0)
+    }
+
+    func testPipelineTracksZerosUntilFirstNonzeroSample() throws {
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: Fixed.sampleRate,
+            channels: 1,
+            interleaved: false
+        ))
+        let converter = try XCTUnwrap(
+            AVAudioConverter(from: format, to: format)
+        )
+        let pipeline = RecordingPipeline(
+            converter: converter,
+            levelHandler: nil
+        )
+        func buffer(_ value: Float) throws -> AVAudioPCMBuffer {
+            let frames = AVAudioFrameCount(Fixed.sampleRate / 10)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(
+                pcmFormat: format,
+                frameCapacity: frames
+            ))
+            buffer.frameLength = frames
+            let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+            for index in 0..<Int(frames) { channel[index] = value }
+            return buffer
+        }
+        pipeline.beginCapture()
+        pipeline.consume(try buffer(0))
+        pipeline.consume(try buffer(0))
+        XCTAssertEqual(
+            try XCTUnwrap(pipeline.zeroInputSeconds), 0.2, accuracy: 1e-9
+        )
+        pipeline.consume(try buffer(0.00001))
+        XCTAssertNil(pipeline.zeroInputSeconds)
+        pipeline.consume(try buffer(0))
+        XCTAssertNil(pipeline.zeroInputSeconds)
+        pipeline.beginCapture()
+        XCTAssertEqual(pipeline.zeroInputSeconds, 0)
+    }
 }
 
 /// Holds build work until the test runs it, simulating a slow build.

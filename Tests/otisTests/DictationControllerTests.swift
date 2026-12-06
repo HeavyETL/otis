@@ -178,6 +178,7 @@ private final class ControllerHarness {
     var microphones: MicrophoneSelection!
     var history: TranscriptHistory!
     var switchToSystemDefault: (@MainActor () -> Void)?
+    var inputStatus: MicInputStatus?
 
     init(lifecycle: ModelLifecycle) {
         self.lifecycle = lifecycle
@@ -266,6 +267,7 @@ final class DictationControllerTests: XCTestCase {
         }
         let silence = harness.silence
         dependencies.waitForSilenceCheck = { try await silence.wait() }
+        dependencies.inputStatus = { _ in harness.inputStatus }
         harness.microphones = MicrophoneSelection(
             uid: micUID,
             name: micName,
@@ -603,6 +605,78 @@ final class DictationControllerTests: XCTestCase {
             harness.events,
             [.notice(.microphoneDisconnected(name: "AirPods"))]
         )
+    }
+
+    func testPressWithLidClosedBuiltInMicNotifiesWithoutRecording()
+        async throws {
+        let harness = try await makeHarness()
+        harness.inputStatus = MicInputStatus(
+            name: "MacBook Pro Microphone",
+            isInternalMic: true,
+            lidClosed: true
+        )
+        let prepared = harness.capture.sessions.count
+
+        harness.press(samples: [1])
+        harness.release(after: Fixed.tapThreshold + 1)
+
+        XCTAssertEqual(harness.capture.sessions.count, prepared)
+        XCTAssertEqual(harness.capture.session?.beginCount ?? 0, 0)
+        XCTAssertEqual(harness.controller.state, .idle)
+        XCTAssertEqual(harness.events, [.notice(.microphoneLidClosed(
+            name: "MacBook Pro Microphone"
+        ))])
+    }
+
+    func testLidClosedWithExternalMicStillRecords() async throws {
+        let harness = try await makeHarness()
+        harness.inputStatus = MicInputStatus(
+            name: "External Microphone",
+            isInternalMic: false,
+            lidClosed: true
+        )
+
+        harness.press(samples: [1])
+
+        XCTAssertEqual(harness.controller.state, .recording)
+        XCTAssertTrue(harness.events.isEmpty)
+    }
+
+    func testDeadInputEndsRecordingWithSilenceNotice() async throws {
+        let harness = try await makeHarness()
+        harness.inputStatus = MicInputStatus(
+            name: "USB Mic",
+            isInternalMic: false,
+            lidClosed: false
+        )
+
+        harness.press(samples: [1])
+        harness.capture.recorder?.onDeadInput?()
+        harness.release(after: Fixed.tapThreshold + 1)
+        await harness.drain()
+
+        XCTAssertEqual(harness.controller.state, .idle)
+        XCTAssertEqual(
+            harness.events,
+            [.notice(.microphoneSilent(name: "USB Mic"))]
+        )
+        let calls = await harness.transcripts.calls
+        XCTAssertTrue(calls.isEmpty)
+    }
+
+    func testDeadInputWithLidClosedUsesLidNotice() async throws {
+        let harness = try await makeHarness()
+        harness.press(samples: [1])
+        harness.inputStatus = MicInputStatus(
+            name: "MacBook Pro Microphone",
+            isInternalMic: true,
+            lidClosed: true
+        )
+        harness.capture.recorder?.onDeadInput?()
+
+        XCTAssertEqual(harness.events, [.notice(.microphoneLidClosed(
+            name: "MacBook Pro Microphone"
+        ))])
     }
 
     func testSwitchToSystemDefaultActionUnpinsMicrophone() async throws {

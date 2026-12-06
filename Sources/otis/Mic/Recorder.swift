@@ -26,6 +26,12 @@ protocol RecordingSession: AnyObject {
     var staleDescription: String { get }
     /// How long a healthy start may take to deliver its first buffer.
     var firstBufferDeadline: TimeInterval { get }
+    /// Seconds of exact-zero input since `beginCapture()`, or nil once any
+    /// nonzero sample arrived. Hardware-muted inputs such as a MacBook mic
+    /// with the lid closed deliver zeros; real microphones carry noise.
+    var zeroInputSeconds: Double? { get }
+    /// Exact-zero input this long means the device is dead.
+    var deadSignalWindow: TimeInterval { get }
 
     func start() throws
     func pause()
@@ -39,6 +45,8 @@ protocol RecordingSession: AnyObject {
 
 extension RecordingSession {
     var staleDescription: String { "" }
+    var zeroInputSeconds: Double? { nil }
+    var deadSignalWindow: TimeInterval { Fixed.micDeadSignalWindow }
 }
 
 /// Not main-actor isolated: `Recorder.prepare()` builds on its build
@@ -139,6 +147,8 @@ final class RecordingPipeline: @unchecked Sendable {
     private var baseSample = 0
     private var detectionSample = 0
     private var isCapturing = false
+    private var heardSignal = false
+    private var zeroSeconds = 0.0
     private let lock = NSLock()
 
     init(
@@ -155,6 +165,8 @@ final class RecordingPipeline: @unchecked Sendable {
         baseSample = 0
         detectionSample = 0
         converter.reset()
+        heardSignal = false
+        zeroSeconds = 0
         isCapturing = true
         lock.unlock()
     }
@@ -167,6 +179,14 @@ final class RecordingPipeline: @unchecked Sendable {
         }
 
         let level = Self.level(in: buffer)
+        if !heardSignal {
+            if level > 0 {
+                heardSignal = true
+            } else {
+                zeroSeconds += Double(buffer.frameLength)
+                    / buffer.format.sampleRate
+            }
+        }
         let outputFormat = converter.outputFormat
         let ratio = outputFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(
@@ -205,6 +225,10 @@ final class RecordingPipeline: @unchecked Sendable {
         lock.unlock()
 
         levelHandler?(level)
+    }
+
+    var zeroInputSeconds: Double? {
+        lock.withLock { heardSignal ? nil : zeroSeconds }
     }
 
     func finishCapture() -> [Float] {
@@ -343,6 +367,9 @@ final class Recorder {
     var onLevel: ((Float) -> Void)? {
         didSet { levelForwarder.set(onLevel) }
     }
+    /// Called after a recording is dropped because the input sent only
+    /// exact zeros.
+    var onDeadInput: (@MainActor () -> Void)?
     private let levelForwarder = LevelForwarder()
     private let buildSync: RecordingBuildSync
     private let onRecordingLoss: (@MainActor ([Float]) -> Void)?
@@ -360,6 +387,11 @@ final class Recorder {
     private(set) var generation = 0
     /// Re-prepares scheduled since the last successful prepare.
     private var prepareRetries = 0
+    private var rebuildLimiter = MicRebuildLimiter(
+        limit: Fixed.micAutoRebuildLimit,
+        window: Fixed.micAutoRebuildWindow
+    )
+    private var rebuildsSuspendedLogged = false
     nonisolated(unsafe) private var wakeObserver: NSObjectProtocol?
     private let deviceWatcher: RecordingDeviceWatcher
     nonisolated(unsafe) private var cancelDeviceWatch: (() -> Void)?
@@ -638,6 +670,9 @@ final class Recorder {
     }
 
     func start() throws {
+        // A press is the user asking for audio; it may build once even
+        // when automatic rebuilds are suspended, and re-arms them.
+        resetAutoRebuilds()
         switch state {
         case .recording:
             return
@@ -647,6 +682,8 @@ final class Recorder {
                 session.beginCapture()
                 state = .recording
                 Log.notice(.mic, "timing: mic warm start")
+                // The lid can close during the warm window.
+                scheduleSilenceCheck(retried: false)
                 return
             }
             invalidateSession(discard: true)
@@ -744,9 +781,12 @@ final class Recorder {
     }
 
     private func handleSilenceCheck(id: Int, retried: Bool) {
-        guard id == silenceCheckID, state == .recording, let session,
-              !session.hasDeliveredAudio
+        guard id == silenceCheckID, state == .recording, let session
         else { return }
+        if session.hasDeliveredAudio {
+            checkForDeadSignal(session, attempt: 0)
+            return
+        }
         // One rebuild per press: a device that stays silent after a fresh
         // build will not be fixed by looping, and each build glitches
         // Bluetooth playback.
@@ -774,6 +814,34 @@ final class Recorder {
             // Without this the controller stays in recording with no mic.
             onRecordingLoss?([])
             prepare()
+        }
+    }
+
+    private func checkForDeadSignal(
+        _ session: any RecordingSession,
+        attempt: Int
+    ) {
+        guard let zeros = session.zeroInputSeconds else { return }
+        if zeros >= session.deadSignalWindow {
+            Log.error(.mic, String(
+                format: "◌ mic sent %.2fs of exact zeros, recording dropped",
+                zeros
+            ))
+            // A fresh build reads the same zeros; the next press builds
+            // cold instead of reusing this session warm.
+            invalidateSession(discard: true)
+            onDeadInput?()
+            return
+        }
+        // Buffers that stop arriving would otherwise recheck forever.
+        guard attempt < Fixed.micDeadSignalChecks else { return }
+        silenceCheckID += 1
+        let checkID = silenceCheckID
+        scheduleCheck(session.deadSignalWindow) { [weak self] in
+            guard let self, checkID == self.silenceCheckID,
+                  self.state == .recording, let current = self.session
+            else { return }
+            self.checkForDeadSignal(current, attempt: attempt + 1)
         }
     }
 
@@ -823,6 +891,18 @@ final class Recorder {
             prepare()
             return captured
         }
+        // A release before the timed check would otherwise keep a dead
+        // session warm and transcribe its zeros on every short press.
+        if let zeros = session.zeroInputSeconds,
+           zeros >= session.deadSignalWindow {
+            Log.error(.mic, String(
+                format: "◌ mic sent %.2fs of exact zeros, recording dropped",
+                zeros
+            ))
+            invalidateSession(discard: false)
+            onDeadInput?()
+            return []
+        }
         state = .warm
         scheduleWarmExpiration(generation: generation)
         return captured
@@ -843,6 +923,7 @@ final class Recorder {
 
     func setPreferredDevice(uid: String?) {
         preferredDeviceUID = uid
+        resetAutoRebuilds()
         stopDeviceWatch()
         if state == .recording {
             Log.notice(.mic, "◌ mic changed mid-recording, capture dropped")
@@ -877,7 +958,30 @@ final class Recorder {
         else { return }
         Log.notice(.mic, "◌ mic rebuild: \(reason)")
         invalidateSession(discard: false)
+        prepareIfRebuildAllowed()
+    }
+
+    /// A device that changes state whenever an engine opens it (Bluetooth
+    /// switching to call mode) can turn every automatic rebuild into the
+    /// trigger for the next one, which once wedged coreaudiod. Past the
+    /// limit the mic stays unbuilt and the next press builds it cold.
+    private func prepareIfRebuildAllowed() {
+        guard rebuildLimiter.allow(now: Date()) else {
+            if !rebuildsSuspendedLogged {
+                rebuildsSuspendedLogged = true
+                Log.error(.mic, "◌ mic rebuilds suspended after"
+                    + " \(Fixed.micAutoRebuildLimit) in"
+                    + " \(Int(Fixed.micAutoRebuildWindow))s,"
+                    + " next press builds cold")
+            }
+            return
+        }
         prepare()
+    }
+
+    private func resetAutoRebuilds() {
+        rebuildLimiter.reset()
+        rebuildsSuspendedLogged = false
     }
 
     private func handleConfigurationChange(generation expected: Int) {
@@ -908,7 +1012,7 @@ final class Recorder {
         if wasRecording {
             onRecordingLoss?(captured)
         }
-        prepare()
+        prepareIfRebuildAllowed()
     }
 
     private func invalidateSession(discard: Bool) {
@@ -935,16 +1039,19 @@ final class Recorder {
     }
 
     /// The tap must use the hardware rate; AVAudioEngine raises an
-    /// uncatchable ObjC exception otherwise.
+    /// uncatchable ObjC exception otherwise. After a Bluetooth input
+    /// enters call mode the node's output format can stay at the idle rate
+    /// for the engine's lifetime and the hardware format lags the device,
+    /// so tap at the hardware format once it agrees with the device's own
+    /// rate; a tap at a stale rate starts cleanly and receives nothing.
     nonisolated static func tapFormat(
         hardware: AVAudioFormat,
-        output: AVAudioFormat
+        deviceRate: Double?
     ) -> AVAudioFormat? {
-        guard hardware.sampleRate > 0,
-              hardware.sampleRate == output.sampleRate,
-              output.channelCount > 0
+        guard hardware.sampleRate > 0, hardware.channelCount > 0
         else { return nil }
-        return output
+        if let deviceRate, deviceRate != hardware.sampleRate { return nil }
+        return hardware
     }
 
     private func scheduleWarmExpiration(generation: Int) {
@@ -1024,6 +1131,7 @@ private final class LiveRecordingSession: RecordingSession {
     private var builtSignature: InputSignature?
     let isBluetooth: Bool
     let firstBufferDeadline: TimeInterval
+    let deadSignalWindow: TimeInterval
 
     var isStale: Bool {
         !isShutdown && Self.signature(of: input) != builtSignature
@@ -1037,6 +1145,10 @@ private final class LiveRecordingSession: RecordingSession {
 
     var hasDeliveredAudio: Bool {
         settledLock.withLock { !readyPending }
+    }
+
+    var zeroInputSeconds: Double? {
+        pipeline.zeroInputSeconds
     }
 
     var isRunning: Bool {
@@ -1078,7 +1190,9 @@ private final class LiveRecordingSession: RecordingSession {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.02) }
             tapFormat = Recorder.tapFormat(
                 hardware: input.inputFormat(forBus: 0),
-                output: input.outputFormat(forBus: 0)
+                deviceRate: AudioDevices.nominalSampleRate(
+                    Self.signature(of: input).device
+                )
             )
             if tapFormat != nil { break }
         }
@@ -1117,6 +1231,14 @@ private final class LiveRecordingSession: RecordingSession {
                 tapFrames: Self.tapFrames,
                 sampleRate: inputFormat.sampleRate
             )
+        // System Default binds a per-process aggregate that hides the
+        // transport, so check the real default for Bluetooth startup
+        // silence before trusting a short zero run.
+        let carriesBluetooth = isBluetooth
+            || (pinnedID == nil && AudioDevices.defaultInputIsBluetooth())
+        deadSignalWindow = carriesBluetooth
+            ? Fixed.micDeadSignalWindowBluetooth
+            : Fixed.micDeadSignalWindow
         builtSignature = signature
         if let pinnedID, signature.device != pinnedID {
             Log.error(.mic, "◌ pinned mic not bound · "
@@ -1186,11 +1308,15 @@ private final class LiveRecordingSession: RecordingSession {
                     + Self.describeBuild(self.input, pinned: pinned))
             }
             guard settled else { return }
-            // A stopped engine reports configuration changes for its own
-            // build; rebuilding on those loops, and each rebuild interrupts
-            // Bluetooth playback. Rebuild only if the bound input changed.
-            if !self.engine.isRunning,
-               Self.signature(of: self.input) == self.builtSignature {
+            // Opening a Bluetooth input flips it to its call-mode rate and
+            // releasing it flips it back, so a stopped engine sees rate
+            // changes caused by its own build; rebuilding on those loops.
+            // A press rejects the stale-rate session and builds once.
+            if !MicRebuildPolicy.shouldRebuild(
+                built: self.builtSignature,
+                current: Self.signature(of: self.input),
+                engineRunning: self.engine.isRunning
+            ) {
                 return
             }
             Task { @MainActor in
@@ -1200,11 +1326,7 @@ private final class LiveRecordingSession: RecordingSession {
         settledLock.withLock { _settled = true }
     }
 
-    private struct InputSignature: Equatable {
-        let device: AudioDeviceID
-        let sampleRate: Double
-        let channels: AVAudioChannelCount
-    }
+    private typealias InputSignature = MicInputSignature
 
     private static func describe(_ signature: InputSignature) -> String {
         String(
@@ -1486,5 +1608,51 @@ private final class LiveRecordingSession: RecordingSession {
                 status
             )
         }
+    }
+}
+
+struct MicInputSignature: Equatable {
+    let device: AudioDeviceID
+    let sampleRate: Double
+    let channels: AVAudioChannelCount
+}
+
+enum MicRebuildPolicy {
+    /// A running engine must follow any change or capture breaks. A
+    /// stopped engine changing only its rate is usually its own doing
+    /// (Bluetooth entering call mode on open), and the press-time stale
+    /// check already rebuilds it, so rebuilding here would only loop.
+    static func shouldRebuild(
+        built: MicInputSignature?,
+        current: MicInputSignature,
+        engineRunning: Bool
+    ) -> Bool {
+        guard !engineRunning, let built else { return true }
+        return built.device != current.device
+            || built.channels != current.channels
+    }
+}
+
+/// Each automatic rebuild glitches Bluetooth playback and churns
+/// coreaudiod, so a device that keeps triggering them gets cut off.
+struct MicRebuildLimiter {
+    let limit: Int
+    let window: TimeInterval
+    private var recent: [Date] = []
+
+    init(limit: Int, window: TimeInterval) {
+        self.limit = limit
+        self.window = window
+    }
+
+    mutating func allow(now: Date) -> Bool {
+        recent.removeAll { now.timeIntervalSince($0) >= window }
+        guard recent.count < limit else { return false }
+        recent.append(now)
+        return true
+    }
+
+    mutating func reset() {
+        recent.removeAll()
     }
 }

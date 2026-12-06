@@ -60,8 +60,12 @@ may be partial, so check the target before retrying. Pressing the
 recording key while the selected microphone is disconnected records
 nothing and posts a "<microphone> disconnected" notification; its
 **Switch to System Default** button changes the microphone setting and
-closes the notification. macOS asks for notification permission the first
-time one is posted.
+closes the notification. While the MacBook lid is closed, macOS turns off
+the built-in microphone; pressing the key with it selected records nothing
+and posts a "<microphone> is off" notification. A microphone that sends
+only digital silence ends the recording with a "No audio from
+<microphone>" notification. macOS asks for notification permission the
+first time one is posted.
 
 ## Models
 

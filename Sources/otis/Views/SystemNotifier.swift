@@ -5,12 +5,16 @@ enum SystemNotice: Equatable {
     case injectionBlocked
     case injectionFailed
     case microphoneDisconnected(name: String)
+    case microphoneLidClosed(name: String)
+    case microphoneSilent(name: String)
 
     var title: String {
         switch self {
         case .injectionBlocked: "Secure Input blocked dictation"
         case .injectionFailed: "Dictation could not be fully inserted"
         case .microphoneDisconnected(let name): "\(name) disconnected"
+        case .microphoneLidClosed(let name): "\(name) is off"
+        case .microphoneSilent(let name): "No audio from \(name)"
         }
     }
 
@@ -23,6 +27,11 @@ enum SystemNotice: Equatable {
             "Check the text in the target app before trying again."
         case .microphoneDisconnected:
             "Reconnect or switch mics."
+        case .microphoneLidClosed:
+            "The lid is closed. Open the lid or choose another microphone."
+        case .microphoneSilent:
+            "The microphone is sending silence. Check that it is connected "
+                + "and not muted, or choose another microphone."
         }
     }
 
@@ -33,13 +42,16 @@ enum SystemNotice: Equatable {
         case .injectionBlocked: "injection-blocked"
         case .injectionFailed: "injection-failed"
         case .microphoneDisconnected: "microphone-disconnected"
+        case .microphoneLidClosed: "microphone-lid-closed"
+        case .microphoneSilent: "microphone-silent"
         }
     }
 
     var categoryIdentifier: String {
         switch self {
         case .microphoneDisconnected: SystemNotifier.microphoneCategory
-        case .injectionBlocked, .injectionFailed: ""
+        case .injectionBlocked, .injectionFailed, .microphoneLidClosed,
+             .microphoneSilent: ""
         }
     }
 }

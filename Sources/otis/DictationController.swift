@@ -88,6 +88,8 @@ final class DictationController {
         var observeSwitchToSystemDefault:
             (@escaping @MainActor () -> Void) -> Void =
             SystemNotifier.observeSwitchToSystemDefault
+        var inputStatus: (String?) -> MicInputStatus? =
+            AudioDevices.inputStatus(pinnedUID:)
         var waitForSilenceCheck: () async throws -> Void = {
             try await Task.sleep(for: .milliseconds(200))
         }
@@ -165,6 +167,9 @@ final class DictationController {
         }
         recordingLoss = { [weak self] samples in
             self?.handleUnexpectedRecordingLoss(samples)
+        }
+        capture.onDeadInput = { [weak self] in
+            self?.handleDeadInput()
         }
         let overlayRef = self.overlay
         capture.onLevel = { level in
@@ -443,6 +448,14 @@ final class DictationController {
             gesture.press(at: dependencies.now())
             if gesture.toggleActive { return }
             stopSilenceMonitoring()
+            if let input = dependencies.inputStatus(
+                microphones.snapshot.selectedUID
+            ), input.isLidBlocked {
+                Log.notice(.mic, "◌ \(input.name) off, lid closed")
+                dependencies.notify(.microphoneLidClosed(name: input.name))
+                gesture.recordingLost()
+                return
+            }
             do {
                 try capture.start()
                 generation += 1
@@ -623,6 +636,17 @@ final class DictationController {
         }
         state = .transcribing
         enqueueTranscription(samples)
+    }
+
+    private func handleDeadInput() {
+        handleUnexpectedRecordingLoss([])
+        let input = dependencies.inputStatus(
+            microphones.snapshot.selectedUID
+        )
+        let name = input?.name ?? microphones.snapshot.displayName
+        dependencies.notify(input?.isLidBlocked == true
+            ? .microphoneLidClosed(name: name)
+            : .microphoneSilent(name: name))
     }
 
     private func finishActiveCapture() {

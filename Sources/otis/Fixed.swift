@@ -26,6 +26,24 @@ enum Fixed {
     static let micPrepareRetryDelay: TimeInterval = 0.3
     static let micPrepareRetryLimit = 3
 
+    /// Automatic mic rebuilds allowed per window before they stop until
+    /// the next press; a device that changes whenever it is opened would
+    /// otherwise rebuild forever and can wedge coreaudiod.
+    static let micAutoRebuildLimit = 3
+    static let micAutoRebuildWindow: TimeInterval = 10
+
+    /// Exact-zero input this long before any nonzero sample means the
+    /// device is muted in hardware (a MacBook mic with the lid closed).
+    /// Longer than a wired mic's power-up ramp so a healthy start never
+    /// trips.
+    static let micDeadSignalWindow: TimeInterval = 0.5
+    /// Bluetooth headsets send ~600 ms or more of startup silence after
+    /// the HFP link opens.
+    static let micDeadSignalWindowBluetooth: TimeInterval = 2.5
+    /// Rechecks while buffers trickle in, bounded so a stalled tap does
+    /// not recheck forever.
+    static let micDeadSignalChecks = 4
+
     /// A reconnecting Bluetooth headset can join the device list before
     /// its input stream exists, and the stream appearing posts no
     /// device-list change. Recheck availability (a cheap property read, no
