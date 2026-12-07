@@ -77,7 +77,7 @@ input (trigger) -> process (audio -> text) -> output (injection at cursor)
 doe refactor
 - [x] redesign pill to menubar notch
 - [] when its time, really its the mic capture pipeline
-- [] custom cohere transcribe kernels
+- [] custom cohere transcribe 2 kernels
 
 
 bugs
