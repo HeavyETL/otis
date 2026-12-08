@@ -96,6 +96,21 @@ cp assets/generated/AppIcon.icns "$OUTPUT/Contents/Resources/AppIcon.icns"
 cp LICENSE "$OUTPUT/Contents/Resources/LICENSE"
 cp -R ThirdPartyLicenses "$OUTPUT/Contents/Resources/ThirdPartyLicenses"
 find "$OUTPUT/Contents/Resources/ThirdPartyLicenses" -name .DS_Store -delete
+# Swift back-deployment libraries (for example libswiftCompatibilitySpan)
+# are linked through @rpath but are absent from older macOS releases. A strong
+# link to one that is not embedded aborts launch in dyld on those systems.
+SWIFT_LIB_ROOT="$(dirname "$(xcrun --find swiftc)")/../lib"
+NEEDS_SWIFT_DYLIBS=0
+for LIB in $(otool -L "$BIN" | awk '$1 ~ /^@rpath\/libswift.*\.dylib$/ { print $1 }'); do
+    NAME="${LIB#@rpath/}"
+    SOURCE=$(ls "$SWIFT_LIB_ROOT"/swift-*/macosx/"$NAME" 2>/dev/null | tail -n 1)
+    if [ -z "$SOURCE" ]; then
+        echo "no toolchain copy of $NAME to embed" >&2
+        exit 1
+    fi
+    cp "$SOURCE" "$OUTPUT/Contents/Frameworks/$NAME"
+    NEEDS_SWIFT_DYLIBS=1
+done
 cat > "$OUTPUT/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -158,6 +173,12 @@ codesign --force --sign "$IDENTITY" $SIGN_FLAGS \
 # shellcheck disable=SC2086
 codesign --force --sign "$IDENTITY" $SIGN_FLAGS \
     "$OUTPUT/Contents/Resources/mlx-swift_Cmlx.bundle"
+if [ "$NEEDS_SWIFT_DYLIBS" = 1 ]; then
+    for DYLIB in "$OUTPUT"/Contents/Frameworks/libswift*.dylib; do
+        # shellcheck disable=SC2086
+        codesign --force --sign "$IDENTITY" $SIGN_FLAGS "$DYLIB"
+    done
+fi
 # APP_ENTITLEMENTS is empty for staging signing and points at the prod-only
 # audio-input entitlement otherwise.
 # shellcheck disable=SC2086
